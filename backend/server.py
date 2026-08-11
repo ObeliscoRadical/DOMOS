@@ -116,6 +116,14 @@ def _build_cors_allow_list() -> List[str]:
     # keep deterministic order and de-dup
     return list(dict.fromkeys(values))
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_build_cors_allow_list(),
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 # JWT Config
 JWT_ALGORITHM = "HS256"
 ACTIVE_COMPANY_COOKIE = "active_company_id"
