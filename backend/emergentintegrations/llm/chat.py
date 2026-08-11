@@ -1,0 +1,528 @@
+import os
+import asyncio
+import base64
+import mimetypes
+from dataclasses import dataclass, field
+from typing import Any, List, Optional
+
+from openai import AsyncOpenAI
+from google import genai
+from google.genai import types
+
+
+@dataclass
+class FileContentWithMimeType:
+    file_path: str
+    mime_type: Optional[str] = None
+
+
+@dataclass
+class ImageContent:
+    data: str
+
+
+@dataclass
+class UserMessage:
+    text: str
+    file_contents: List[Any] = field(default_factory=list)
+
+
+@dataclass
+class TextDelta:
+    content: str
+
+
+@dataclass
+class StreamDone:
+    content: str = ""
+
+
+class LlmChat:
+    """
+    Camada de compatibilidade para substituir emergentintegrations.llm.chat.
+
+    Mantém a interface utilizada pelo DOMOS, mas executa as chamadas
+    diretamente através dos SDKs oficiais da OpenAI e Google Gemini.
+    """
+
+    def __init__(
+        self,
+        api_key: str = "",
+        session_id: str = "",
+        system_message: str = "",
+    ):
+        self.api_key = api_key
+        self.session_id = session_id
+        self.system_message = system_message or ""
+
+        self.provider = None
+        self.model = None
+        self.params = {}
+
+    # ---------------------------------------------------------
+    # CONFIGURAÇÃO
+    # ---------------------------------------------------------
+
+    def with_model(self, provider: str, model: str):
+        self.provider = provider.lower()
+        self.model = model
+        return self
+
+    def with_params(self, **kwargs):
+        self.params.update(kwargs)
+        return self
+
+    # ---------------------------------------------------------
+    # API KEYS
+    # ---------------------------------------------------------
+
+    def _get_openai_key(self):
+        return (
+            os.getenv("OPENAI_API_KEY")
+            or self.api_key
+        )
+
+    def _get_gemini_key(self):
+        return (
+            os.getenv("GEMINI_API_KEY")
+            or os.getenv("GOOGLE_API_KEY")
+            or self.api_key
+        )
+
+    # ---------------------------------------------------------
+    # SEND MESSAGE
+    # ---------------------------------------------------------
+
+    async def send_message(self, message: UserMessage):
+        if self.provider == "openai":
+            return await self._send_openai(message)
+
+        if self.provider == "gemini":
+            return await self._send_gemini(message)
+
+        raise ValueError(
+            f"Provider de IA não suportado: {self.provider}"
+        )
+
+    # ---------------------------------------------------------
+    # OPENAI
+    # ---------------------------------------------------------
+
+    async def _send_openai(self, message: UserMessage):
+        api_key = self._get_openai_key()
+
+        if not api_key:
+            raise ValueError(
+                "OPENAI_API_KEY não configurada."
+            )
+
+        client = AsyncOpenAI(
+            api_key=api_key
+        )
+
+        messages = []
+
+        if self.system_message:
+            messages.append(
+                {
+                    "role": "system",
+                    "content": self.system_message,
+                }
+            )
+
+        messages.append(
+            {
+                "role": "user",
+                "content": message.text,
+            }
+        )
+
+        response = await client.chat.completions.create(
+            model=self.model,
+            messages=messages,
+        )
+
+        return (
+            response.choices[0].message.content
+            or ""
+        )
+
+    # ---------------------------------------------------------
+    # GEMINI
+    # ---------------------------------------------------------
+
+    async def _send_gemini(self, message: UserMessage):
+        api_key = self._get_gemini_key()
+
+        if not api_key:
+            raise ValueError(
+                "GEMINI_API_KEY não configurada."
+            )
+
+        client = genai.Client(
+            api_key=api_key
+        )
+
+        contents = []
+
+        if message.text:
+            contents.append(
+                types.Part.from_text(
+                    text=message.text
+                )
+            )
+
+        # -----------------------------------------------------
+        # ARQUIVOS / PDFs / IMAGENS
+        # -----------------------------------------------------
+
+        for item in message.file_contents or []:
+
+            if isinstance(
+                item,
+                FileContentWithMimeType
+            ):
+                mime_type = (
+                    item.mime_type
+                    or mimetypes.guess_type(
+                        item.file_path
+                    )[0]
+                    or "application/octet-stream"
+                )
+
+                with open(
+                    item.file_path,
+                    "rb"
+                ) as file:
+                    file_bytes = file.read()
+
+                contents.append(
+                    types.Part.from_bytes(
+                        data=file_bytes,
+                        mime_type=mime_type,
+                    )
+                )
+
+            elif isinstance(
+                item,
+                ImageContent
+            ):
+                try:
+                    raw = base64.b64decode(
+                        item.data
+                    )
+
+                    contents.append(
+                        types.Part.from_bytes(
+                            data=raw,
+                            mime_type="image/png",
+                        )
+                    )
+
+                except Exception:
+                    pass
+
+        config = types.GenerateContentConfig()
+
+        if self.system_message:
+            config.system_instruction = (
+                self.system_message
+            )
+
+        response = await asyncio.to_thread(
+            client.models.generate_content,
+            model=self.model,
+            contents=contents,
+            config=config,
+        )
+
+        return response.text or ""
+
+    # ---------------------------------------------------------
+    # STREAMING
+    # Usado pelo CFO Virtual
+    # ---------------------------------------------------------
+
+    async def stream_message(
+        self,
+        message: UserMessage
+    ):
+        if self.provider == "openai":
+
+            api_key = self._get_openai_key()
+
+            if not api_key:
+                raise ValueError(
+                    "OPENAI_API_KEY não configurada."
+                )
+
+            client = AsyncOpenAI(
+                api_key=api_key
+            )
+
+            messages = []
+
+            if self.system_message:
+                messages.append(
+                    {
+                        "role": "system",
+                        "content": self.system_message,
+                    }
+                )
+
+            messages.append(
+                {
+                    "role": "user",
+                    "content": message.text,
+                }
+            )
+
+            stream = (
+                await client.chat.completions.create(
+                    model=self.model,
+                    messages=messages,
+                    stream=True,
+                )
+            )
+
+            async for chunk in stream:
+
+                if not chunk.choices:
+                    continue
+
+                delta = (
+                    chunk.choices[0]
+                    .delta
+                    .content
+                )
+
+                if delta:
+                    yield TextDelta(
+                        content=delta
+                    )
+
+            yield StreamDone()
+            return
+
+        # Gemini:
+        # para manter compatibilidade com o código atual,
+        # enviamos a resposta como um único TextDelta.
+
+        text = await self.send_message(
+            message
+        )
+
+        if text:
+            yield TextDelta(
+                content=text
+            )
+
+        yield StreamDone()
+
+    # ---------------------------------------------------------
+    # RESPOSTA MULTIMODAL
+    # Texto + geração de imagens
+    # ---------------------------------------------------------
+
+    async def send_message_multimodal_response(
+        self,
+        message: UserMessage
+    ):
+        if self.provider != "gemini":
+
+            text = await self.send_message(
+                message
+            )
+
+            return text, []
+
+        api_key = self._get_gemini_key()
+
+        if not api_key:
+            raise ValueError(
+                "GEMINI_API_KEY não configurada."
+            )
+
+        client = genai.Client(
+            api_key=api_key
+        )
+
+        contents = []
+
+        if message.text:
+            contents.append(
+                types.Part.from_text(
+                    text=message.text
+                )
+            )
+
+        # -----------------------------------------------------
+        # INPUT MULTIMODAL
+        # -----------------------------------------------------
+
+        for item in message.file_contents or []:
+
+            if isinstance(
+                item,
+                FileContentWithMimeType
+            ):
+
+                mime_type = (
+                    item.mime_type
+                    or mimetypes.guess_type(
+                        item.file_path
+                    )[0]
+                    or "application/octet-stream"
+                )
+
+                with open(
+                    item.file_path,
+                    "rb"
+                ) as file:
+                    file_bytes = file.read()
+
+                contents.append(
+                    types.Part.from_bytes(
+                        data=file_bytes,
+                        mime_type=mime_type,
+                    )
+                )
+
+            elif isinstance(
+                item,
+                ImageContent
+            ):
+
+                raw = base64.b64decode(
+                    item.data
+                )
+
+                contents.append(
+                    types.Part.from_bytes(
+                        data=raw,
+                        mime_type="image/png",
+                    )
+                )
+
+        # -----------------------------------------------------
+        # CONFIGURAÇÃO DA RESPOSTA
+        # -----------------------------------------------------
+
+        config_kwargs = {}
+
+        if self.system_message:
+            config_kwargs[
+                "system_instruction"
+            ] = self.system_message
+
+        if "modalities" in self.params:
+
+            modalities = []
+
+            for modality in self.params[
+                "modalities"
+            ]:
+
+                value = str(
+                    modality
+                ).lower()
+
+                if value == "image":
+                    modalities.append(
+                        "IMAGE"
+                    )
+
+                elif value == "text":
+                    modalities.append(
+                        "TEXT"
+                    )
+
+            if modalities:
+                config_kwargs[
+                    "response_modalities"
+                ] = modalities
+
+        config = (
+            types.GenerateContentConfig(
+                **config_kwargs
+            )
+        )
+
+        # -----------------------------------------------------
+        # CHAMADA GEMINI
+        # -----------------------------------------------------
+
+        response = await asyncio.to_thread(
+            client.models.generate_content,
+            model=self.model,
+            contents=contents,
+            config=config,
+        )
+
+        text_parts = []
+        images = []
+
+        # -----------------------------------------------------
+        # PROCESSAR RESULTADO
+        # -----------------------------------------------------
+
+        if response.candidates:
+
+            for candidate in response.candidates:
+
+                if not candidate.content:
+                    continue
+
+                for part in (
+                    candidate.content.parts
+                ):
+
+                    if getattr(
+                        part,
+                        "text",
+                        None
+                    ):
+                        text_parts.append(
+                            part.text
+                        )
+
+                    inline_data = getattr(
+                        part,
+                        "inline_data",
+                        None
+                    )
+
+                    if (
+                        inline_data
+                        and inline_data.data
+                    ):
+
+                        image_data = (
+                            inline_data.data
+                        )
+
+                        if isinstance(
+                            image_data,
+                            bytes
+                        ):
+                            image_data = (
+                                base64.b64encode(
+                                    image_data
+                                ).decode(
+                                    "utf-8"
+                                )
+                            )
+
+                        images.append(
+                            {
+                                "data": image_data,
+                                "mime_type": (
+                                    inline_data.mime_type
+                                ),
+                            }
+                        )
+
+        return (
+            "".join(text_parts),
+            images,
+        )
