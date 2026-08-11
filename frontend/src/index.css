@@ -1,0 +1,173 @@
+@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800;900&family=Manrope:wght@400;500;600;700;800&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+    :root {
+        --background: 240 6% 3.9%;
+        --foreground: 0 0% 98%;
+        --card: 240 6% 7.5%;
+        --card-foreground: 0 0% 98%;
+        --popover: 240 6% 5%;
+        --popover-foreground: 0 0% 98%;
+        --primary: 48 96% 53%;
+        --primary-foreground: 240 6% 3.9%;
+        --secondary: 240 4% 14.9%;
+        --secondary-foreground: 0 0% 98%;
+        --muted: 240 4% 14.9%;
+        --muted-foreground: 240 4% 64.9%;
+        --accent: 240 4% 14.9%;
+        --accent-foreground: 0 0% 98%;
+        --destructive: 0 62.8% 30.6%;
+        --destructive-foreground: 0 0% 98%;
+        --border: 240 4% 17%;
+        --input: 240 4% 17%;
+        --ring: 48 96% 53%;
+        --chart-1: 48 96% 53%;
+        --chart-2: 240 4% 40%;
+        --chart-3: 173 58% 39%;
+        --chart-4: 43 74% 66%;
+        --chart-5: 27 87% 67%;
+        --radius: 0.75rem;
+        --brand-primary: #facc15;
+        --brand-primary-strong: #eab308;
+        --brand-primary-rgb: 250, 204, 21;
+        --brand-secondary: #f59e0b;
+        --brand-secondary-rgb: 245, 158, 11;
+        --brand-accent: #fde68a;
+        --brand-accent-rgb: 253, 230, 138;
+        --brand-surface: #18181b;
+        --brand-surface-alt: #09090b;
+        --brand-border: #3f3f46;
+        --brand-border-rgb: 63, 63, 70;
+        --brand-text: #fafafa;
+        --brand-muted: #a1a1aa;
+        --brand-on-primary: #09090b;
+    }
+}
+
+@layer base {
+    * {
+        @apply border-border;
+    }
+    body {
+        @apply bg-background text-foreground;
+        font-family: 'Manrope', sans-serif;
+        background-image:
+            radial-gradient(circle at top left, rgba(var(--brand-primary-rgb), 0.12), transparent 28%),
+            radial-gradient(circle at bottom right, rgba(var(--brand-secondary-rgb), 0.09), transparent 24%);
+        background-attachment: fixed;
+    }
+    h1, h2, h3, h4, h5, h6 {
+        font-family: 'Outfit', sans-serif;
+    }
+}
+
+@layer base {
+    [data-debug-wrapper="true"] {
+        display: contents !important;
+    }
+    [data-debug-wrapper="true"] > * {
+        margin-left: inherit;
+        margin-right: inherit;
+        margin-top: inherit;
+        margin-bottom: inherit;
+        padding-left: inherit;
+        padding-right: inherit;
+        padding-top: inherit;
+        padding-bottom: inherit;
+        column-gap: inherit;
+        row-gap: inherit;
+        gap: inherit;
+        border-left-width: inherit;
+        border-right-width: inherit;
+        border-top-width: inherit;
+        border-bottom-width: inherit;
+        border-left-style: inherit;
+        border-right-style: inherit;
+        border-top-style: inherit;
+        border-bottom-style: inherit;
+        border-left-color: inherit;
+        border-right-color: inherit;
+        border-top-color: inherit;
+        border-bottom-color: inherit;
+    }
+}
+
+::-webkit-scrollbar {
+    width: 6px;
+}
+::-webkit-scrollbar-track {
+    background: #09090b;
+}
+::-webkit-scrollbar-thumb {
+    background: #27272a;
+    border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+    background: #3f3f46;
+}
+
+::selection {
+    background: rgba(var(--brand-primary-rgb), 0.32);
+    color: var(--brand-text);
+}
+
+.brand-primary-button {
+    background: linear-gradient(135deg, var(--brand-primary) 0%, var(--brand-secondary) 100%);
+    color: var(--brand-on-primary);
+    border: 1px solid rgba(var(--brand-primary-rgb), 0.18);
+    box-shadow: 0 18px 42px rgba(var(--brand-primary-rgb), 0.2);
+}
+
+.brand-primary-button:hover {
+    transform: translateY(-1px);
+    filter: brightness(0.98);
+}
+
+.brand-outline-button {
+    background: rgba(var(--brand-primary-rgb), 0.08);
+    color: var(--brand-text);
+    border: 1px solid rgba(var(--brand-primary-rgb), 0.2);
+}
+
+.brand-outline-button:hover {
+    background: rgba(var(--brand-primary-rgb), 0.14);
+}
+
+.brand-soft-panel {
+    background:
+        radial-gradient(circle at top left, rgba(var(--brand-primary-rgb), 0.18), transparent 32%),
+        linear-gradient(145deg, rgba(var(--brand-primary-rgb), 0.12), rgba(9, 9, 11, 0.8) 42%, rgba(var(--brand-secondary-rgb), 0.14) 100%);
+    border: 1px solid rgba(var(--brand-primary-rgb), 0.2);
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.22);
+}
+
+.brand-chip {
+    background: rgba(var(--brand-primary-rgb), 0.12);
+    border: 1px solid rgba(var(--brand-primary-rgb), 0.22);
+    color: var(--brand-primary);
+}
+
+.brand-active-nav {
+    background: linear-gradient(135deg, var(--brand-primary) 0%, var(--brand-secondary) 100%);
+    color: var(--brand-on-primary);
+    box-shadow: 0 10px 24px rgba(var(--brand-primary-rgb), 0.22);
+}
+
+.brand-logo-halo {
+    pointer-events: none;
+    background: radial-gradient(circle at center, rgba(var(--brand-primary-rgb), 0.18), transparent 58%);
+}
+
+.brand-field {
+    transition: border-color 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease;
+}
+
+.brand-field:focus-visible {
+    outline: none;
+    border-color: rgba(var(--brand-primary-rgb), 0.45) !important;
+    box-shadow: 0 0 0 3px rgba(var(--brand-primary-rgb), 0.16) !important;
+}
