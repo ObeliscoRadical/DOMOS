@@ -70,6 +70,7 @@ app.add_middleware(
         "Content-Type",
         "Authorization",
         "X-Company-Id",
+        "X-Requested-With",
     ],
 )
 
