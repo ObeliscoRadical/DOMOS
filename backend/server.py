@@ -48,8 +48,15 @@ db = MultiTenantDatabase(raw_db)
 
 # App
 app = FastAPI()
-api_router = APIRouter(prefix="/api")
 
+@app.get("/api/health")
+async def health_check():
+    return {
+        "status": "ok",
+        "service": "DOMOS API"
+    }
+
+api_router = APIRouter(prefix="/api")
 
 @app.middleware("http")
 async def reset_tenant_context(request: Request, call_next):
