@@ -49,6 +49,16 @@ db = MultiTenantDatabase(raw_db)
 # App
 app = FastAPI()
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "https://app-domos.up.railway.app",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 @app.get("/api/health")
 async def health_check():
     return {
