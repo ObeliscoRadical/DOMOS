@@ -5403,14 +5403,6 @@ async def security_hardening_middleware(request: Request, call_next):
     return response
 
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=_default_origins,
-    allow_origin_regex=r"^https://([a-z0-9-]+\.)*(emergentagent\.com|emergent\.host)$",
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "X-Requested-With"],
-)
 
 @app.on_event("shutdown")
 async def shutdown():
