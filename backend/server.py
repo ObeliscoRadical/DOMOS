@@ -63,7 +63,14 @@ app.add_middleware(
         "DELETE",
         "OPTIONS",
     ],
-    allow_headers=["*"],
+    allow_headers=[
+        "Accept",
+        "Accept-Language",
+        "Content-Language",
+        "Content-Type",
+        "Authorization",
+        "X-Company-Id",
+    ],
 )
 
 @app.get("/api/health")
