@@ -59,7 +59,11 @@ export default function LoginPage() {
     setLoading(true);
     try {
       const user = await login(loginForm.email, loginForm.password);
-      navigate(user?.__kind === 'tech' ? '/tech' : '/', { replace: true });
+      if (user?.is_superadmin || user?.role === 'superadmin') {
+        navigate('/superadmin', { replace: true });
+      } else {
+        navigate(user?.__kind === 'tech' ? '/tech' : '/', { replace: true });
+      }
     } catch (err) {
       setError(formatApiError(err));
     } finally {
@@ -276,6 +280,24 @@ export default function LoginPage() {
                 </Button>
               </form>
             )}
+          </div>
+
+          <div className="mt-6 text-center text-xs text-zinc-500 flex items-center justify-center gap-4">
+            <button
+              type="button"
+              onClick={() => navigate('/privacidade')}
+              className="hover:text-zinc-300 transition underline underline-offset-4"
+            >
+              Política de Privacidade (RGPD)
+            </button>
+            <span>·</span>
+            <button
+              type="button"
+              onClick={() => navigate('/termos')}
+              className="hover:text-zinc-300 transition underline underline-offset-4"
+            >
+              Termos de Serviço
+            </button>
           </div>
         </div>
       </div>

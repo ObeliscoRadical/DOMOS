@@ -56,6 +56,8 @@ import ContasPrevistasPage from "./pages/ContasPrevistasPage";
 import CustosRecorrentesPage from "./pages/CustosRecorrentesPage";
 import CfoVirtualPage from "./pages/CfoVirtualPage";
 import PlanosPage from "./pages/PlanosPage";
+import SuperAdminPage from "./pages/SuperAdminPage";
+import PrivacidadePage from "./pages/PrivacidadePage";
 import TechLayout from "./components/TechLayout";
 
 const LoadingScreen = () => (
@@ -130,11 +132,21 @@ function TechProtectedRoute({ children }) {
   return <TechLayout>{children}</TechLayout>;
 }
 
+function SuperAdminProtectedRoute({ children }) {
+  const { user, loading } = useAuth();
+  if (loading) return <LoadingScreen />;
+  if (!user) return <Navigate to="/login" replace />;
+  if (!user.is_superadmin && user.role !== 'superadmin') return <Navigate to="/" replace />;
+  return children;
+}
+
 function LoginRoute() {
   const { user, loading } = useAuth();
   if (loading) return <LoadingScreen />;
   if (user) {
-    // Redirect based on kind
+    if (user.is_superadmin || user.role === 'superadmin') {
+      return <Navigate to="/superadmin" replace />;
+    }
     return <Navigate to={user.__kind === 'tech' ? '/tech' : '/'} replace />;
   }
   return <LoginPage />;
@@ -155,6 +167,9 @@ function App() {
           <Toaster position="top-right" theme="dark" richColors />
           <Routes>
             <Route path="/login" element={<LoginRoute />} />
+            <Route path="/superadmin" element={<SuperAdminProtectedRoute><SuperAdminPage /></SuperAdminProtectedRoute>} />
+            <Route path="/privacidade" element={<PrivacidadePage />} />
+            <Route path="/termos" element={<PrivacidadePage />} />
             <Route path="/p/:token" element={<PublicSignPage />} />
             <Route path="/" element={<ProtectedRoute module="dashboard"><DashboardPage /></ProtectedRoute>} />
             <Route path="/orcamentos" element={<ProtectedRoute module="orcamentos"><OrcamentosPage /></ProtectedRoute>} />

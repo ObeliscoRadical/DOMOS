@@ -205,12 +205,14 @@ async def get_current_user(request: Request):
         user = await raw_db.users.find_one({"_id": ObjectId(payload["sub"])})
         if not user:
             raise HTTPException(status_code=401, detail="Utilizador não encontrado")
+        from superadmin import is_superadmin_user
         company_context = await resolve_company_context(raw_db, user, preferred_company_id=get_requested_company_id(request))
         return {
             "id": str(user["_id"]),
             "email": user["email"],
             "name": user["name"],
             "role": user.get("role", "user"),
+            "is_superadmin": is_superadmin_user(user),
             "module_permissions": user.get("module_permissions") or default_modules_for_role(user.get("role", "consulta")),
             **company_context,
         }
@@ -349,11 +351,13 @@ async def login(input: LoginInput, request: Request, response: Response):
     response.set_cookie(key="refresh_token", value=refresh_token, httponly=True, secure=True, samesite="none", max_age=604800, path="/")
     set_active_company_cookie(response, company_context.get("company_id"))
 
+    from superadmin import is_superadmin_user
     return {
         "id": user_id,
         "email": user["email"],
         "name": user["name"],
         "role": user.get("role", "user"),
+        "is_superadmin": is_superadmin_user(user),
         "module_permissions": user.get("module_permissions") or default_modules_for_role(user.get("role", "consulta")),
         "access_token": access_token,
         "refresh_token": refresh_token,
@@ -5371,6 +5375,10 @@ app.include_router(create_cfo_virtual_router(db, get_current_user))
 # Stripe Billing & Subscriptions
 from billing import create_billing_router
 app.include_router(create_billing_router(db, get_current_user))
+
+# Super Admin / Master SaaS Backoffice
+from superadmin import create_superadmin_router
+app.include_router(create_superadmin_router(db, get_current_user, raw_db))
 
 _default_origins = [
     *_build_cors_allow_list(),
