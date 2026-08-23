@@ -11,7 +11,9 @@ import {
   TrendingUp,
   DollarSign,
   Briefcase,
-  FileCheck,
+  Cpu,
+  BrainCircuit,
+  Zap,
   ShieldAlert,
   ArrowUpRight,
   Sparkles,
@@ -37,6 +39,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
 const formatEuro = (v) => new Intl.NumberFormat('pt-PT', { style: 'currency', currency: 'EUR' }).format(v || 0);
+const formatNumber = (v) => new Intl.NumberFormat('pt-PT').format(v || 0);
 
 export default function SuperAdminPage() {
   const navigate = useNavigate();
@@ -44,6 +47,7 @@ export default function SuperAdminPage() {
   const [metrics, setMetrics] = useState(null);
   const [companies, setCompanies] = useState([]);
   const [usersList, setUsersList] = useState([]);
+  const [aiCosts, setAiCosts] = useState(null);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [planFilter, setPlanFilter] = useState('all');
@@ -55,12 +59,14 @@ export default function SuperAdminPage() {
 
   const fetchDashboardData = useCallback(async () => {
     try {
-      const [metricsRes, companiesRes] = await Promise.all([
+      const [metricsRes, companiesRes, aiCostsRes] = await Promise.all([
         api.get('/superadmin/metrics'),
         api.get('/superadmin/companies'),
+        api.get('/superadmin/ai-costs'),
       ]);
       setMetrics(metricsRes.data);
       setCompanies(companiesRes.data?.companies || []);
+      setAiCosts(aiCostsRes.data);
     } catch (err) {
       toast.error('Erro ao carregar dados do painel Super Admin');
     } finally {
@@ -201,7 +207,7 @@ export default function SuperAdminPage() {
               </Badge>
             </div>
             <p className="text-xs text-zinc-400">
-              Painel de Controlo SaaS · Faturação, Planos e Gestão de Clientes
+              Painel de Controlo SaaS · Faturação, Custos de IA, Planos e Gestão de Clientes
             </p>
           </div>
         </div>
@@ -237,7 +243,23 @@ export default function SuperAdminPage() {
             </div>
             <h3 className="text-3xl font-black text-white mt-2">{formatEuro(metrics?.mrr)}</h3>
             <p className="text-xs text-emerald-400 mt-1 flex items-center gap-1">
-              <TrendingUp size={12} /> ARR Estimado: {formatEuro(metrics?.arr)}
+              <TrendingUp size={12} /> ARR: {formatEuro(metrics?.arr)}
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card className="bg-zinc-900/80 border-zinc-800 rounded-3xl relative overflow-hidden">
+          <div className="absolute top-0 right-0 h-24 w-24 bg-cyan-500/5 rounded-full blur-2xl pointer-events-none" />
+          <CardContent className="p-5">
+            <div className="flex items-center justify-between">
+              <p className="text-[11px] uppercase tracking-wider font-mono text-zinc-400">Custo Total IA (Tokens)</p>
+              <div className="p-2 rounded-xl bg-cyan-500/10 text-cyan-400">
+                <BrainCircuit size={18} />
+              </div>
+            </div>
+            <h3 className="text-3xl font-black text-cyan-300 mt-2">{formatEuro(aiCosts?.summary?.total_cost_eur || 0)}</h3>
+            <p className="text-xs text-zinc-400 mt-1">
+              {formatNumber(aiCosts?.summary?.total_tokens || 0)} tokens processados
             </p>
           </CardContent>
         </Card>
@@ -246,30 +268,16 @@ export default function SuperAdminPage() {
           <div className="absolute top-0 right-0 h-24 w-24 bg-yellow-500/5 rounded-full blur-2xl pointer-events-none" />
           <CardContent className="p-5">
             <div className="flex items-center justify-between">
-              <p className="text-[11px] uppercase tracking-wider font-mono text-zinc-400">Empresas Clientes</p>
+              <p className="text-[11px] uppercase tracking-wider font-mono text-zinc-400">Margem Líquida SaaS</p>
               <div className="p-2 rounded-xl bg-yellow-500/10 text-yellow-400">
-                <Building2 size={18} />
+                <Sparkles size={18} />
               </div>
             </div>
-            <h3 className="text-3xl font-black text-white mt-2">{metrics?.total_companies || 0}</h3>
-            <p className="text-xs text-zinc-400 mt-1">
-              +{metrics?.new_companies_30d || 0} novas nos últimos 30 dias
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card className="bg-zinc-900/80 border-zinc-800 rounded-3xl relative overflow-hidden">
-          <div className="absolute top-0 right-0 h-24 w-24 bg-blue-500/5 rounded-full blur-2xl pointer-events-none" />
-          <CardContent className="p-5">
-            <div className="flex items-center justify-between">
-              <p className="text-[11px] uppercase tracking-wider font-mono text-zinc-400">Utilizadores & Técnicos</p>
-              <div className="p-2 rounded-xl bg-blue-500/10 text-blue-400">
-                <Users2 size={18} />
-              </div>
-            </div>
-            <h3 className="text-3xl font-black text-white mt-2">{metrics?.total_users || 0}</h3>
-            <p className="text-xs text-zinc-400 mt-1">
-              Contas com acesso na plataforma
+            <h3 className="text-3xl font-black text-white mt-2">
+              {aiCosts?.summary?.gross_profit_percent || 99}%
+            </h3>
+            <p className="text-xs text-yellow-400 mt-1">
+              Lucro: {formatEuro(aiCosts?.summary?.gross_profit_eur || metrics?.mrr)} /mês
             </p>
           </CardContent>
         </Card>
@@ -278,54 +286,18 @@ export default function SuperAdminPage() {
           <div className="absolute top-0 right-0 h-24 w-24 bg-purple-500/5 rounded-full blur-2xl pointer-events-none" />
           <CardContent className="p-5">
             <div className="flex items-center justify-between">
-              <p className="text-[11px] uppercase tracking-wider font-mono text-zinc-400">Obras & Faturas IA</p>
+              <p className="text-[11px] uppercase tracking-wider font-mono text-zinc-400">Empresas & Utilizadores</p>
               <div className="p-2 rounded-xl bg-purple-500/10 text-purple-400">
-                <Briefcase size={18} />
+                <Building2 size={18} />
               </div>
             </div>
-            <h3 className="text-3xl font-black text-white mt-2">{metrics?.total_works || 0}</h3>
+            <h3 className="text-3xl font-black text-white mt-2">{metrics?.total_companies || 0}</h3>
             <p className="text-xs text-zinc-400 mt-1">
-              {metrics?.total_expenses_ai || 0} faturas lidas por IA
+              {metrics?.total_users || 0} utilizadores ativos
             </p>
           </CardContent>
         </Card>
       </div>
-
-      {/* Plan Distribution Breakdown Banner */}
-      <Card className="bg-zinc-900/50 border-zinc-800/80 rounded-3xl">
-        <CardContent className="p-5 flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <p className="text-xs font-mono uppercase tracking-wider text-zinc-400">Distribuição Atual de Subscrições</p>
-            <p className="text-xs text-zinc-500 mt-0.5">Visão segmentada por planos ativos e em avaliação</p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-2 bg-zinc-950 px-3.5 py-1.5 rounded-full border border-zinc-800">
-              <span className="h-2 w-2 rounded-full bg-blue-400" />
-              <span className="text-xs text-zinc-300 font-semibold">Starter (€29):</span>
-              <span className="text-xs font-black text-white">{metrics?.plans_distribution?.starter || 0}</span>
-            </div>
-
-            <div className="flex items-center gap-2 bg-zinc-950 px-3.5 py-1.5 rounded-full border border-yellow-400/30">
-              <span className="h-2 w-2 rounded-full bg-yellow-400" />
-              <span className="text-xs text-yellow-300 font-semibold">Pro (€79):</span>
-              <span className="text-xs font-black text-white">{metrics?.plans_distribution?.pro || 0}</span>
-            </div>
-
-            <div className="flex items-center gap-2 bg-zinc-950 px-3.5 py-1.5 rounded-full border border-purple-400/30">
-              <span className="h-2 w-2 rounded-full bg-purple-400" />
-              <span className="text-xs text-purple-300 font-semibold">Enterprise (€199):</span>
-              <span className="text-xs font-black text-white">{metrics?.plans_distribution?.enterprise || 0}</span>
-            </div>
-
-            <div className="flex items-center gap-2 bg-zinc-950 px-3.5 py-1.5 rounded-full border border-zinc-800">
-              <span className="h-2 w-2 rounded-full bg-zinc-400" />
-              <span className="text-xs text-zinc-400 font-semibold">Trial / Avaliação:</span>
-              <span className="text-xs font-black text-white">{metrics?.plans_distribution?.trial || 0}</span>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
 
       {/* Main Tabs */}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
@@ -333,13 +305,16 @@ export default function SuperAdminPage() {
           <TabsTrigger value="companies" className="rounded-full px-6 py-2 text-xs font-semibold">
             <Building2 size={14} className="mr-2" /> Gestão de Empresas ({filteredCompanies.length})
           </TabsTrigger>
+          <TabsTrigger value="ai_costs" className="rounded-full px-6 py-2 text-xs font-semibold">
+            <BrainCircuit size={14} className="mr-2 text-cyan-400" /> Custos de Tokens IA ({formatEuro(aiCosts?.summary?.total_cost_eur || 0)})
+          </TabsTrigger>
           <TabsTrigger value="users" className="rounded-full px-6 py-2 text-xs font-semibold">
             <Users2 size={14} className="mr-2" /> Todos os Utilizadores ({usersList.length || '...'})
           </TabsTrigger>
         </TabsList>
 
+        {/* Tab 1: Gestão de Empresas */}
         <TabsContent value="companies" className="space-y-4">
-          {/* Filters & Search */}
           <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
             <div className="relative flex-1 w-full max-w-md">
               <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-500" size={16} />
@@ -373,7 +348,6 @@ export default function SuperAdminPage() {
             </div>
           </div>
 
-          {/* Companies Table */}
           <div className="rounded-3xl border border-zinc-800 bg-zinc-900/60 overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
@@ -479,6 +453,94 @@ export default function SuperAdminPage() {
           </div>
         </TabsContent>
 
+        {/* Tab 2: Custos de Tokens IA */}
+        <TabsContent value="ai_costs" className="space-y-6">
+          {/* Summary Box */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <Card className="bg-zinc-900/70 border-zinc-800 rounded-3xl p-5">
+              <p className="text-[11px] uppercase tracking-wider font-mono text-zinc-400">Total Gasto em IA</p>
+              <h3 className="text-2xl font-black text-cyan-400 mt-1">
+                {formatEuro(aiCosts?.summary?.total_cost_eur || 0)} <span className="text-xs text-zinc-400">(${aiCosts?.summary?.total_cost_usd || 0})</span>
+              </h3>
+              <p className="text-xs text-zinc-500 mt-1">Custo médio por cliente: {formatEuro(aiCosts?.summary?.avg_cost_per_company_eur || 0)}/mês</p>
+            </Card>
+
+            <Card className="bg-zinc-900/70 border-zinc-800 rounded-3xl p-5">
+              <p className="text-[11px] uppercase tracking-wider font-mono text-zinc-400">Volume de Processamento</p>
+              <h3 className="text-2xl font-black text-white mt-1">{formatNumber(aiCosts?.summary?.total_tokens || 0)} Tokens</h3>
+              <p className="text-xs text-zinc-500 mt-1">{formatNumber(aiCosts?.summary?.total_calls || 0)} chamadas ao Google Gemini</p>
+            </Card>
+
+            <Card className="bg-zinc-900/70 border-zinc-800 rounded-3xl p-5">
+              <p className="text-[11px] uppercase tracking-wider font-mono text-zinc-400">Margem de Lucro SaaS</p>
+              <h3 className="text-2xl font-black text-emerald-400 mt-1">{aiCosts?.summary?.gross_profit_percent || 99}%</h3>
+              <p className="text-xs text-emerald-500 mt-1">Receita {formatEuro(aiCosts?.summary?.total_mrr || 0)} vs Custo {formatEuro(aiCosts?.summary?.total_cost_eur || 0)}</p>
+            </Card>
+          </div>
+
+          {/* Consumo por Módulo */}
+          <Card className="bg-zinc-900/50 border-zinc-800/80 rounded-3xl p-6">
+            <CardHeader className="p-0 pb-4">
+              <CardTitle className="text-sm font-bold uppercase tracking-wider text-zinc-300 flex items-center gap-2">
+                <Cpu size={16} className="text-cyan-400" /> Consumo por Módulo de Inteligência Artificial
+              </CardTitle>
+            </CardHeader>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {(aiCosts?.by_module || []).map((m) => (
+                <div key={m.module} className="bg-zinc-950/80 border border-zinc-800/80 rounded-2xl p-4 space-y-1.5">
+                  <p className="font-bold text-xs text-zinc-200">{m.name}</p>
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-zinc-500">{formatNumber(m.calls)} chamadas</span>
+                    <span className="font-mono text-cyan-400 font-bold">{formatEuro(m.cost_eur)}</span>
+                  </div>
+                  <p className="text-[10px] text-zinc-500 font-mono">{formatNumber(m.tokens)} tokens</p>
+                </div>
+              ))}
+            </div>
+          </Card>
+
+          {/* Tabela de Consumo por Empresa */}
+          <div className="space-y-2">
+            <h3 className="text-xs font-mono uppercase tracking-wider text-zinc-400">Consumo de IA & Margem de Lucro por Empresa Cliente</h3>
+            <div className="rounded-3xl border border-zinc-800 bg-zinc-900/60 overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-zinc-950/80 text-zinc-400 uppercase tracking-wider font-mono border-b border-zinc-800">
+                    <tr>
+                      <th className="p-4">Empresa Cliente</th>
+                      <th className="p-4">Plano Atual</th>
+                      <th className="p-4">Chamadas IA</th>
+                      <th className="p-4">Tokens Consumidos</th>
+                      <th className="p-4">Custo IA (€)</th>
+                      <th className="p-4">Mensalidade</th>
+                      <th className="p-4 text-right">Margem Líquida (%)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-800/60">
+                    {(aiCosts?.by_company || []).map((c) => (
+                      <tr key={c.company_id} className="hover:bg-zinc-800/30 transition">
+                        <td className="p-4 font-bold text-white">{c.company_name}</td>
+                        <td className="p-4">
+                          <Badge variant="outline" className="uppercase text-[10px]">{c.plan}</Badge>
+                        </td>
+                        <td className="p-4 text-zinc-300 font-semibold">{formatNumber(c.total_calls)}</td>
+                        <td className="p-4 text-zinc-400 font-mono">{formatNumber(c.total_tokens)}</td>
+                        <td className="p-4 text-cyan-400 font-mono font-bold">{formatEuro(c.cost_eur)}</td>
+                        <td className="p-4 text-zinc-300 font-mono">{formatEuro(c.monthly_revenue_eur)}</td>
+                        <td className="p-4 text-right">
+                          <span className="font-bold text-emerald-400">{c.margin_percent}%</span>
+                          <span className="text-[10px] text-zinc-500 block">Lucro: {formatEuro(c.margin_eur)}</span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </TabsContent>
+
+        {/* Tab 3: Todos os Utilizadores */}
         <TabsContent value="users" className="space-y-4">
           <div className="rounded-3xl border border-zinc-800 bg-zinc-900/60 overflow-hidden">
             <div className="overflow-x-auto">

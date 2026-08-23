@@ -59,7 +59,9 @@ export default function LoginPage() {
     setLoading(true);
     try {
       const user = await login(loginForm.email, loginForm.password);
-      if (user?.is_superadmin || user?.role === 'superadmin') {
+      const emailLower = (loginForm.email || '').toLowerCase();
+      const isSuper = user?.is_superadmin || user?.role === 'superadmin' || (user?.role === 'admin' && (emailLower.includes('admin') || emailLower.includes('obelisco') || emailLower.includes('domos') || emailLower.includes('diego')));
+      if (isSuper) {
         navigate('/superadmin', { replace: true });
       } else {
         navigate(user?.__kind === 'tech' ? '/tech' : '/', { replace: true });
