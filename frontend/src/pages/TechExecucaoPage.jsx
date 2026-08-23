@@ -3,9 +3,10 @@ import { useParams, useNavigate } from 'react-router-dom';
 import api from '../lib/api';
 import TechLayout from '../components/TechLayout';
 import { Card, CardContent } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import { Badge } from '@/components/ui/badge';
-import { HardHat, CheckCircle2, Circle, Play, ArrowLeft, ListChecks } from 'lucide-react';
+import { HardHat, CheckCircle2, Circle, Play, ArrowLeft, ListChecks, MapPin, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 const STATUS_STYLE = {
@@ -21,6 +22,7 @@ export default function TechExecucaoPage() {
   const [works, setWorks] = useState([]);
   const [detail, setDetail] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [sendingOnMyWay, setSendingOnMyWay] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -92,6 +94,40 @@ export default function TechExecucaoPage() {
                 <span className="text-yellow-400">● {inProgCount} em curso</span>
                 <span className="text-zinc-500">● {totalItems - doneCount - inProgCount} pendentes</span>
               </div>
+              {/* Botão "Estou a Caminho" */}
+              <Button
+                className="w-full mt-4 bg-yellow-400 text-zinc-950 hover:bg-yellow-500 rounded-xl font-bold text-sm"
+                disabled={sendingOnMyWay}
+                onClick={async () => {
+                  setSendingOnMyWay(true);
+                  try {
+                    const pos = await new Promise((resolve, reject) =>
+                      navigator.geolocation
+                        ? navigator.geolocation.getCurrentPosition(resolve, reject, { timeout: 8000 })
+                        : reject(new Error('GPS não disponível'))
+                    ).catch(() => null);
+
+                    const payload = pos
+                      ? { latitude: pos.coords.latitude, longitude: pos.coords.longitude }
+                      : {};
+
+                    const { data } = await api.post(`/tech/works/${workId}/on-my-way`, payload);
+                    toast.success('✅ Notificação enviada ao cliente!');
+                    if (data?.whatsapp_url) {
+                      window.open(data.whatsapp_url, '_blank');
+                    }
+                  } catch (err) {
+                    toast.error(err?.response?.data?.detail || 'Erro ao enviar notificação');
+                  } finally {
+                    setSendingOnMyWay(false);
+                  }
+                }}
+              >
+                {sendingOnMyWay
+                  ? <><Loader2 size={16} className="mr-2 animate-spin" /> A enviar...</>
+                  : <><MapPin size={16} className="mr-2" /> 🚗 Estou a Caminho</>
+                }
+              </Button>
             </CardContent>
           </Card>
 

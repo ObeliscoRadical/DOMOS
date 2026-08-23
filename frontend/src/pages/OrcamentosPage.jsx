@@ -47,6 +47,8 @@ export default function OrcamentosPage() {
   const [title, setTitle] = useState('');
   const [clientName, setClientName] = useState('');
   const [clientPhone, setClientPhone] = useState('');
+  const [clientNif, setClientNif] = useState('');
+  const [vatAlert, setVatAlert] = useState(null);
   const [items, setItems] = useState([createItem()]);
   const [categories, setCategories] = useState([]);
   const [searchingPrice, setSearchingPrice] = useState({});
@@ -104,6 +106,26 @@ export default function OrcamentosPage() {
   }, []);
 
   useEffect(() => { fetchBudgets(); fetchCategories(); fetchMaterials(); fetchSettings(); }, [fetchBudgets, fetchCategories, fetchMaterials, fetchSettings]);
+
+  // Auto-deteção de IVA especial PT (debounce 800ms)
+  useEffect(() => {
+    const nifLen = (clientNif || '').replace(/\D/g, '').length;
+    if (nifLen < 9 && !title) return;
+    const timer = setTimeout(async () => {
+      try {
+        const nifClean = clientNif.replace(/\D/g, '');
+        const isCompany = nifClean.length === 9 && ['5','6','7','8','9'].includes(nifClean[0]);
+        const { data } = await api.post('/pt-vat/check', {
+          client_name: clientName,
+          client_nif: nifClean || null,
+          work_description: title,
+          is_company: nifClean.length === 9 ? isCompany : null,
+        });
+        setVatAlert(data?.show_alert ? data : null);
+      } catch (_) { /* silencioso */ }
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [clientNif, title, clientName]);
 
   // Helper: find stock for an item name (match by description or name)
   const getStockForItem = (itemName) => {
@@ -288,6 +310,10 @@ export default function OrcamentosPage() {
         title,
         client_name: clientName,
         client_phone: clientPhone,
+        client_nif: clientNif || '',
+        vat_type: vatAlert?.vat_type || 'standard',
+        vat_rate: vatAlert?.vat_rate ?? 23,
+        vat_legal_mention: vatAlert?.legal_mention || '',
         items: items.map(({ _key, _customName, ...rest }) => rest),
         discount_type: discountType,
         discount_value: discountValue || 0,
@@ -468,6 +494,37 @@ export default function OrcamentosPage() {
               <div>
                 <Label className="text-zinc-300 text-sm">Telefone</Label>
                 <Input data-testid="budget-phone-input" value={clientPhone} onChange={e => setClientPhone(e.target.value)} className="mt-1 bg-zinc-900 border-zinc-800 text-white rounded-xl" placeholder="Ex: 911132401" />
+              </div>
+            </div>
+
+            {/* NIF do cliente + Alerta IVA automático PT */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <Label className="text-zinc-300 text-sm">NIF do Cliente <span className="text-zinc-600 font-normal">(opcional)</span></Label>
+                <Input
+                  data-testid="budget-nif-input"
+                  value={clientNif}
+                  onChange={e => setClientNif(e.target.value)}
+                  className="mt-1 bg-zinc-900 border-zinc-800 text-white rounded-xl"
+                  placeholder="Ex: 508123456 (empresa) ou 123456789 (particular)"
+                  maxLength={9}
+                />
+                <p className="text-[10px] text-zinc-600 mt-1">Usado para detetar autoliquidação de IVA e taxa reduzida 6%</p>
+              </div>
+              <div className="flex items-end">
+                {vatAlert && (
+                  <div className={`w-full p-3 rounded-xl border text-sm ${
+                    vatAlert.vat_type === 'reverse_charge'
+                      ? 'bg-blue-500/10 border-blue-500/30 text-blue-300'
+                      : 'bg-green-500/10 border-green-500/30 text-green-300'
+                  }`}>
+                    <p className="font-bold text-xs">{vatAlert.alert_title}</p>
+                    <p className="text-[11px] mt-1 opacity-80">{vatAlert.alert_message}</p>
+                    {vatAlert.legal_mention && (
+                      <p className="text-[9px] mt-1.5 italic opacity-60">{vatAlert.legal_mention}</p>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
 

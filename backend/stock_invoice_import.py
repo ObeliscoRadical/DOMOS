@@ -169,6 +169,7 @@ class ApplyImportInput(BaseModel):
     date: str = ""
     file_ref: Optional[str] = None
     lines: List[ApplyLineDecision]
+    work_id: Optional[str] = None  # Associar custo a uma Obra específica
 
 
 def create_stock_import_router(db, get_current_user: Callable):
@@ -305,6 +306,10 @@ def create_stock_import_router(db, get_current_user: Callable):
             "date": extracted.get("date", ""),
             "summary": summary,
             "lines": preview_lines,
+            "active_works": await db.works.find(
+                {"company_id": user.get("company_id"), "status": {"$nin": ["concluida", "cancelada", "finalizado"]}},
+                {"_id": 0, "id": 1, "title": 1, "client_name": 1}
+            ).sort("created_at", -1).to_list(50),
         }
 
     @router.post("/apply")
@@ -417,6 +422,37 @@ def create_stock_import_router(db, get_current_user: Callable):
             else:
                 skipped.append(f"{ln.description} (action='{ln.action}' inválida)")
 
+        # ── Registar custo na Caixa da Obra (se foi selecionada uma obra) ────────
+        work_expense_created = False
+        work_expense_amount = 0.0
+        work_name = ""
+        if input.work_id:
+            total_material_cost = sum(
+                float(ln.quantity or 0) * float(ln.unit_price or 0)
+                for ln in input.lines if ln.action != "skip" and float(ln.quantity or 0) > 0
+            )
+            if total_material_cost > 0:
+                work = await db.works.find_one({"id": input.work_id}, {"_id": 0, "title": 1})
+                work_name = (work or {}).get("title", "")
+                expense_doc = {
+                    "id": str(uuid.uuid4()),
+                    "work_id": input.work_id,
+                    "company_id": user.get("company_id"),
+                    "type": "expense",
+                    "description": f"Materiais: {input.supplier or 'Fornecedor'} (Fatura {input.invoice_number or 'OCR'})",
+                    "amount": round(total_material_cost, 2),
+                    "date": input.date or datetime.now(timezone.utc).isoformat(),
+                    "category": "Materiais",
+                    "source": "ocr_invoice",
+                    "invoice_number": input.invoice_number or "",
+                    "supplier": input.supplier or "",
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                    "created_by": user.get("id", ""),
+                }
+                await db.caixa_obra.insert_one(expense_doc)
+                work_expense_created = True
+                work_expense_amount = round(total_material_cost, 2)
+
         return {
             "ok": True,
             "summary": {
@@ -430,6 +466,10 @@ def create_stock_import_router(db, get_current_user: Callable):
             "updated_stock": updated_stock,
             "updated_price": updated_price,
             "skipped": skipped,
+            "work_expense_created": work_expense_created,
+            "work_expense_amount": work_expense_amount,
+            "work_name": work_name,
+            "work_id": input.work_id,
         }
 
     return router

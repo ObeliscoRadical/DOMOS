@@ -539,4 +539,66 @@ def create_tech_extras_router(db, get_current_user):
         photos = await db.tech_photos.find(q, {"_id": 0}).sort("created_at", -1).to_list(200)
         return photos
 
+    # ─── Técnico a Caminho ─────────────────────────────────────────────────────
+    class OnMyWayInput(BaseModel):
+        latitude: Optional[float] = None
+        longitude: Optional[float] = None
+
+    @tech_extra_router.post("/works/{work_id}/on-my-way")
+    async def tech_on_my_way(work_id: str, data: OnMyWayInput, user=Depends(get_tech_user)):
+        """O técnico clica 'Estou a Caminho' — notifica o cliente via WhatsApp."""
+        import urllib.parse
+        work = await db.works.find_one({"id": work_id}, {"_id": 0})
+        if not work:
+            raise HTTPException(status_code=404, detail="Obra não encontrada")
+
+        tech_name = user.get("name") or user.get("email") or "O técnico"
+        client_name = work.get("client_name") or "Cliente"
+        work_title = work.get("title") or "obra"
+        client_phone = work.get("client_phone") or work.get("contact_phone") or ""
+
+        # Limpar telefone para formato E.164
+        phone_clean = "".join(c for c in client_phone if c.isdigit())
+        if phone_clean and not phone_clean.startswith("351"):
+            phone_clean = f"351{phone_clean}"
+
+        # Link Google Maps com localização do técnico
+        maps_link = ""
+        if data.latitude and data.longitude:
+            maps_link = f"https://www.google.com/maps?q={data.latitude},{data.longitude}"
+
+        # Mensagem para o cliente
+        msg_parts = [f"Olá {client_name}! 👋"]
+        msg_parts.append(f"\n{tech_name} está a caminho para a {work_title}.")
+        if maps_link:
+            msg_parts.append(f"\n📍 Localização atual: {maps_link}")
+        msg_parts.append("\nChegada prevista em breve. Obrigado! 🙏")
+        whatsapp_message = "".join(msg_parts)
+
+        whatsapp_url = None
+        if phone_clean:
+            whatsapp_url = f"https://api.whatsapp.com/send?phone={phone_clean}&text={urllib.parse.quote(whatsapp_message)}"
+
+        # Registo de notificação interna
+        notif = {
+            "id": str(uuid.uuid4()),
+            "company_id": work.get("company_id") or user.get("company_id"),
+            "work_id": work_id,
+            "type": "tech_on_way",
+            "message": f"{tech_name} está a caminho para a obra '{work_title}'.",
+            "maps_link": maps_link,
+            "client_phone": client_phone,
+            "tech_name": tech_name,
+            "created_at": _now_iso(),
+            "read": False,
+        }
+        await db.notifications.insert_one(notif)
+
+        return {
+            "success": True,
+            "whatsapp_url": whatsapp_url,
+            "maps_link": maps_link,
+            "message": whatsapp_message,
+        }
+
     return tech_extra_router

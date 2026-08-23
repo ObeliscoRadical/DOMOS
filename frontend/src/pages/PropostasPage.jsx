@@ -210,7 +210,11 @@ async function generatePDF(proposal, settings, logoBase64) {
 
   // Compute condition lines (always include warranty + IVA)
   const WARRANTY_LINE = 'Garantia de 2 anos sobre mão de obra e materiais fornecidos';
-  const IVA_LINE = 'Valores em EUR, IVA NÃO incluído (a acrescer à taxa legal em vigor)';
+  const IVA_LINE = proposal.vat_type === 'reverse_charge'
+    ? (proposal.vat_legal_mention || 'IVA autoliquidado pelo adquirente — Art.º 2.º, n.º 1, al. j) do Código do IVA')
+    : proposal.vat_type === 'reduced'
+    ? (proposal.vat_legal_mention || 'IVA à taxa reduzida de 6% — Reabilitação Urbana (Lista I do CIVA, verba 2.23)')
+    : 'Valores em EUR, IVA NÃO incluído (a acrescer à taxa legal em vigor)';
   const condLines = [
     `Proposta válida por ${validDays} dias`,
     WARRANTY_LINE,
@@ -350,14 +354,31 @@ async function generatePDF(proposal, settings, logoBase64) {
   toast.success('Proposta PDF gerada!');
 }
 
-function sendWhatsApp(proposal, companyName = 'DOMOS') {
+async function sendWhatsApp(proposal, companyName = 'DOMOS', apiClient) {
   const phone = proposal.client_phone ? proposal.client_phone.replace(/\D/g, '') : '';
   if (!phone) {
     toast.error('Telefone do cliente não especificado');
     return;
   }
   const fullPhone = phone.startsWith('351') ? phone : `351${phone}`;
-  const msg = `Ola ${proposal.client_name}, segue a proposta ${proposal.label} para "${proposal.title}" no valor de ${formatEuro(proposal.final_value)}. ${companyName}`;
+
+  // Tentar obter link de assinatura digital
+  let signUrl = '';
+  try {
+    if (apiClient) {
+      const { data } = await apiClient.post(`/proposals/${proposal.id}/sign-link`);
+      if (data?.token) {
+        signUrl = `${window.location.origin}/public/sign/${data.token}`;
+      }
+    }
+  } catch (_) { /* ignora — envia mensagem sem link */ }
+
+  let msg;
+  if (signUrl) {
+    msg = `Olá ${proposal.client_name}! 👋\n\nSegue a proposta *${proposal.label}* — "${proposal.title}" no valor de *${formatEuro(proposal.final_value)}*.\n\n✍️ Para aprovar e assinar digitalmente, clique aqui:\n${signUrl}\n\nQualquer dúvida, estou disponível. Obrigado! 🙏\n— ${companyName}`;
+  } else {
+    msg = `Olá ${proposal.client_name}, segue a proposta ${proposal.label} para "${proposal.title}" no valor de ${formatEuro(proposal.final_value)}. ${companyName}`;
+  }
   window.open(`https://wa.me/${fullPhone}?text=${encodeURIComponent(msg)}`, '_blank');
 }
 
@@ -631,7 +652,7 @@ export default function PropostasPage() {
                             }} size="sm" className="flex-1 bg-yellow-400 text-zinc-950 hover:bg-yellow-500 rounded-full text-xs font-semibold">
                               <Download size={14} className="mr-1" /> PDF
                             </Button>
-                            <Button data-testid={`send-whatsapp-${p.id}`} onClick={() => sendWhatsApp(p, settings?.company_info?.name || settings?.company_name || 'DOMOS')} size="sm" className="flex-1 bg-green-500 text-white hover:bg-green-600 rounded-full text-xs font-semibold">
+                            <Button data-testid={`send-whatsapp-${p.id}`} onClick={() => sendWhatsApp(p, settings?.company_info?.name || settings?.company_name || 'DOMOS', api)} size="sm" className="flex-1 bg-green-500 text-white hover:bg-green-600 rounded-full text-xs font-semibold">
                               <MessageCircle size={14} className="mr-1" /> WhatsApp
                             </Button>
                           </div>

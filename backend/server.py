@@ -5386,6 +5386,10 @@ app.include_router(create_billing_router(db, get_current_user))
 from superadmin import create_superadmin_router
 app.include_router(create_superadmin_router(db, get_current_user, raw_db))
 
+# IVA Automático Portugal (Autoliquidação + Reabilitação Urbana 6%)
+from pt_vat import create_pt_vat_router
+app.include_router(create_pt_vat_router(get_current_user))
+
 _default_origins = [
     *_build_cors_allow_list(),
 ]
