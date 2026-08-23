@@ -26,7 +26,8 @@ logger = logging.getLogger(__name__)
 ACTIVE_COMPANY_COOKIE = "active_company_id"
 
 # Directório para fotos de obras
-UPLOAD_DIR = Path("/app/backend/uploads/tech_photos")
+BASE_DIR = Path(__file__).resolve().parent
+UPLOAD_DIR = BASE_DIR / "uploads" / "tech_photos"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 ALLOWED_EXT = {"jpg", "jpeg", "png", "webp", "heic", "heif"}
 MAX_FILE_MB = 10

@@ -182,7 +182,7 @@ export default function WidgetPedidoPage() {
           </button>
         </form>
 
-        <p className="text-center text-xs text-zinc-600 mt-6">© {new Date().getFullYear()} Obelisco Radical - Eletricidade</p>
+        <p className="text-center text-xs text-zinc-600 mt-6">© {new Date().getFullYear()} DOMOS — Gestão de Serviços</p>
       </div>
     </div>
   );

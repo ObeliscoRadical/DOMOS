@@ -42,7 +42,7 @@ export const getPdfBranding = (settings = {}, logoBase64 = null) => {
     hexToRgbArray(palette.chart_4, DEFAULT_PDF_THEME.blue),
     hexToRgbArray(palette.chart_5, DEFAULT_PDF_THEME.red),
   ];
-  const companyName = settings?.company_info?.name || settings?.company_name || 'Obelisco Radical';
+  const companyName = settings?.company_info?.name || settings?.company_name || 'DOMOS';
   const companySubtitle = settings?.company_info?.subtitle || '';
 
   return {

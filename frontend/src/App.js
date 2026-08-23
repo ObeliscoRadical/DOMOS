@@ -55,6 +55,7 @@ import AnaliseBancariaPage from "./pages/AnaliseBancariaPage";
 import ContasPrevistasPage from "./pages/ContasPrevistasPage";
 import CustosRecorrentesPage from "./pages/CustosRecorrentesPage";
 import CfoVirtualPage from "./pages/CfoVirtualPage";
+import PlanosPage from "./pages/PlanosPage";
 import TechLayout from "./components/TechLayout";
 
 const LoadingScreen = () => (
@@ -183,6 +184,8 @@ function App() {
             <Route path="/pipeline" element={<ProtectedRoute module="obras"><PipelinePage /></ProtectedRoute>} />
             <Route path="/ponto-equilibrio" element={<ProtectedRoute module="ponto_equilibrio"><PontoEquilibrioPage /></ProtectedRoute>} />
             <Route path="/contabilista" element={<ProtectedRoute module="contabilista"><ContabilistaPage /></ProtectedRoute>} />
+            <Route path="/planos" element={<ProtectedRoute><PlanosPage /></ProtectedRoute>} />
+            <Route path="/faturacao" element={<ProtectedRoute><PlanosPage /></ProtectedRoute>} />
             <Route path="/definicoes" element={<ProtectedRoute module="configuracoes"><DefinicoesPage /></ProtectedRoute>} />
             <Route path="/mensagens-tecnicos" element={<ProtectedRoute module="funcionarios"><AdminMensagensTecnicosPage /></ProtectedRoute>} />
             <Route path="/caixa-obra" element={<ProtectedRoute module="obras"><CaixaObraPage /></ProtectedRoute>} />

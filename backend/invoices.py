@@ -17,7 +17,8 @@ from emergentintegrations.llm.chat import LlmChat, UserMessage, FileContentWithM
 
 logger = logging.getLogger(__name__)
 
-INVOICES_UPLOAD_DIR = Path("/app/backend/uploads/invoices")
+BASE_DIR = Path(__file__).resolve().parent
+INVOICES_UPLOAD_DIR = BASE_DIR / "uploads" / "invoices"
 INVOICES_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 invoices_router = APIRouter(prefix="/api/invoices", tags=["invoices"])

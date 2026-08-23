@@ -160,6 +160,9 @@ export default function PublicSignPage() {
     );
   }
 
+  const companyName = proposal?.company_name || proposal?.company_info?.name || 'DOMOS';
+  const companySubtitle = proposal?.company_subtitle || proposal?.company_info?.subtitle || 'Gestão & Serviços';
+
   return (
     <div className="min-h-screen bg-zinc-50">
       <Toaster position="top-center" richColors />
@@ -167,8 +170,8 @@ export default function PublicSignPage() {
       <div className="bg-zinc-950 text-white px-4 py-5 border-b-2 border-yellow-400">
         <div className="max-w-3xl mx-auto flex items-center gap-3">
           <div>
-            <h1 className="text-xl font-black uppercase tracking-tight">Obelisco Radical</h1>
-            <p className="text-xs text-zinc-400 uppercase tracking-[0.2em]">Eletricidade & Telecomunicações</p>
+            <h1 className="text-xl font-black uppercase tracking-tight">{companyName}</h1>
+            <p className="text-xs text-zinc-400 uppercase tracking-[0.2em]">{companySubtitle}</p>
           </div>
         </div>
       </div>
@@ -178,7 +181,7 @@ export default function PublicSignPage() {
           <div className="bg-white rounded-2xl shadow-md p-8 text-center" data-testid="signed-confirmation">
             <CheckCircle2 className="mx-auto text-green-500 mb-4" size={72} />
             <h2 className="text-3xl font-black text-zinc-900 mb-2">Proposta Assinada!</h2>
-            <p className="text-zinc-600 mb-6">Obrigado{proposal?.signed_by_name ? `, ${proposal.signed_by_name}` : ''}. A sua assinatura foi registada e a Obelisco Radical foi notificada.</p>
+            <p className="text-zinc-600 mb-6">Obrigado{proposal?.signed_by_name ? `, ${proposal.signed_by_name}` : ''}. A sua assinatura foi registada e a equipa da {companyName} foi notificada.</p>
             {proposal?.signature_data && (
               <div className="mt-4">
                 <p className="text-xs uppercase tracking-wider text-zinc-400 mb-2">Assinatura registada</p>
@@ -285,7 +288,7 @@ export default function PublicSignPage() {
           </>
         )}
 
-        <p className="text-center text-xs text-zinc-400 pt-4">Obelisco Radical | Eletricidade & Telecomunicações | Grande Lisboa</p>
+        <p className="text-center text-xs text-zinc-400 pt-4">{companyName} {companySubtitle ? `| ${companySubtitle}` : ''} | Powered by DOMOS</p>
       </div>
     </div>
   );

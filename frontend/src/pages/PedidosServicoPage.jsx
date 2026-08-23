@@ -419,9 +419,10 @@ function OrderDetail({ orderId, onBack }) {
       });
     }
 
+    const cName = user?.company_name || 'DOMOS';
     doc.setFontSize(8);
     doc.setTextColor(150);
-    doc.text(`Obelisco Radical - Eletricidade | ${window.location.origin}`, 15, 285);
+    doc.text(`${cName} | ${window.location.origin}`, 15, 285);
 
     doc.save(`Relatorio_${order.client_name.replace(/\s+/g, '_')}_${order.id.slice(0, 8)}.pdf`);
     toast.success('PDF gerado');
@@ -486,7 +487,7 @@ function OrderDetail({ orderId, onBack }) {
               (order.status === 'concluido' ? 'O serviço foi concluído com sucesso. Obrigado pela confiança!\n\n' :
                order.status === 'em_progresso' ? 'A nossa equipa já está a tratar do seu pedido.\n\n' :
                'Recebemos o seu pedido e entraremos em contacto brevemente.\n\n') +
-              `Obelisco Radical - Eletricidade\n${window.location.origin}/pedido-servico`
+              `${user?.company_name || 'DOMOS'}\n${window.location.origin}/pedido-servico`
             )}`}
             target="_blank"
             rel="noopener noreferrer"

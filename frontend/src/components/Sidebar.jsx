@@ -1,5 +1,5 @@
 import { Link, useLocation } from 'react-router-dom';
-import { LayoutDashboard, FileText, ClipboardList, HardHat, CalendarDays, LogOut, Package, Users, Timer, Settings, LayoutGrid, UserCog, BookOpen, Wallet, CalendarCheck2, CalendarCheck, Calculator, Coins, Receipt, FileCheck, LineChart, ExternalLink, PiggyBank, Repeat, FileBarChart, Truck, GitBranch, Target, BrainCircuit, Wrench, MessageSquare, Ruler, Zap, Clock, BarChart3, UserCircle, Building2 } from 'lucide-react';
+import { LayoutDashboard, FileText, ClipboardList, HardHat, CalendarDays, LogOut, Package, Users, Timer, Settings, LayoutGrid, UserCog, BookOpen, Wallet, CalendarCheck2, CalendarCheck, Calculator, Coins, Receipt, FileCheck, LineChart, ExternalLink, PiggyBank, Repeat, FileBarChart, Truck, GitBranch, Target, BrainCircuit, Wrench, MessageSquare, Ruler, Zap, Clock, BarChart3, UserCircle, Building2, CreditCard } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useBranding } from '../contexts/BrandingContext';
 import { useUnreadAdminMessages } from '../hooks/useUnreadAdminMessages';
@@ -51,6 +51,7 @@ const salariosItems = [
 ];
 
 const adminItems = [
+  { path: '/planos', label: 'Planos & Subscrição', icon: CreditCard, mod: 'configuracoes' },
   { path: '/materiais', label: 'Materiais', icon: Package, mod: 'materiais' },
   { path: '/mao-de-obra', label: 'Mão de Obra', icon: Users, mod: 'materiais' },
   { path: '/produtividades', label: 'Produtividades', icon: Timer, mod: 'materiais' },

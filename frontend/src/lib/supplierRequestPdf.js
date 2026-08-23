@@ -188,7 +188,7 @@ export async function generateSupplierRequestPDF(budget, items, extras, settings
   ], 12, finalY + 11);
   finalY += 26;
 
-  // Assinatura / contacto Obelisco
+  // Assinatura / contacto da empresa
   if (finalY > pageH - 40) { doc.addPage(); finalY = 20; }
   doc.setDrawColor(...GREY_LIGHT);
   doc.setLineWidth(0.4);
@@ -196,11 +196,11 @@ export async function generateSupplierRequestPDF(budget, items, extras, settings
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7);
   doc.setTextColor(...GREY_DARK);
-  doc.text('RESPONSÁVEL PELO PEDIDO (OBELISCO)', 10, finalY + 12);
+  doc.text('RESPONSÁVEL PELO PEDIDO', 10, finalY + 12);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
   doc.setTextColor(...BLACK);
-  doc.text(settings?.company_responsible || 'Obelisco Radical', 10, finalY + 5);
+  doc.text(settings?.company_responsible || settings?.company_name || 'DOMOS', 10, finalY + 5);
 
   // ============ FOOTER PRETO ============
   const footerY = pageH - 18;

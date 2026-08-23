@@ -30,9 +30,10 @@ from emergentintegrations.llm.chat import LlmChat, UserMessage, FileContentWithM
 
 logger = logging.getLogger(__name__)
 
-EXPENSES_DIR = Path("/app/backend/uploads/expenses")
+BASE_DIR = Path(__file__).resolve().parent
+EXPENSES_DIR = BASE_DIR / "uploads" / "expenses"
 EXPENSES_DIR.mkdir(parents=True, exist_ok=True)
-RECONCILIATION_REPORTS_DIR = Path("/app/backend/uploads/reconciliation_reports")
+RECONCILIATION_REPORTS_DIR = BASE_DIR / "uploads" / "reconciliation_reports"
 RECONCILIATION_REPORTS_DIR.mkdir(parents=True, exist_ok=True)
 
 expenses_router = APIRouter(prefix="/api/expenses", tags=["expenses"])
@@ -1414,10 +1415,11 @@ def create_expenses_router(db, get_current_user):
         ai_updated = 0
         if ai_batch and api_key:
             try:
+                company_name = user.get("company_name") or "Empresa"
                 batches = [ai_batch[i:i+40] for i in range(0, len(ai_batch), 40)]
                 for batch in batches:
                     items = "\n".join([f"{i}: {e.get('supplier','')} | {e.get('value_gross',0)}€ | {e.get('notes','')}" for i, e in enumerate(batch)])
-                    prompt = f"""Categoriza estas despesas de uma empresa portuguesa de eletricidade (Obelisco Radical).
+                    prompt = f"""Categoriza estas despesas de uma empresa portuguesa ({company_name}).
 Para cada linha, responde APENAS com o número e a categoria, uma por linha.
 
 Categorias possíveis:

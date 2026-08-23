@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import api from '../lib/api';
+import { useAuth } from '../contexts/AuthContext';
 import { CheckCircle2, Clock, AlertTriangle, Receipt as ReceiptIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { InvoicesToolbar } from '../components/invoices/InvoicesToolbar';
@@ -262,16 +263,19 @@ export default function FaturasPage() {
     }
   };
 
+  const { user } = useAuth();
+  const companyName = user?.company_name || 'DOMOS';
+
   const buildCollectionMessage = (invoice) => {
     const name = (invoice.client_name || '').split(/\s+/)[0] || 'Cliente';
     const amount = formatEuro(invoice.balance);
     const number = invoice.number || '—';
     const due = invoice.due_date || '—';
     const days = invoice.days_overdue || 0;
-    if (days <= 0) return `Olá ${name}, tudo bem? 👋\n\nAqui é da Obelisco Radical — Instalações Eléctricas. Enviamos este lembrete amigável da fatura *${number}* no valor de *${amount}*, com vencimento a *${due}*.\n\nSe já tiver efectuado o pagamento, por favor desconsidere esta mensagem. Caso contrário, agradecemos desde já a regularização.\n\nQualquer dúvida estamos ao seu dispor.\n\nCom os melhores cumprimentos,\nObelisco Radical`;
-    if (days <= 7) return `Olá ${name}, tudo bem? 👋\n\nAqui é da Obelisco Radical. Notámos que a fatura *${number}* no valor de *${amount}* venceu a *${due}* e ainda não foi liquidada (${days} dia${days === 1 ? '' : 's'} em atraso).\n\nPresumimos que se tenha tratado de um esquecimento. Agradecíamos que procedesse ao pagamento logo que possível. Se já efectuou a transferência, por favor confirme-nos para atualizarmos os nossos registos.\n\nObrigado pela preferência!\n\nObelisco Radical`;
-    if (days <= 30) return `Bom dia ${name},\n\nDa parte da Obelisco Radical, vimos por este meio alertar que a fatura *${number}* no valor de *${amount}*, com vencimento a *${due}*, está em atraso há *${days} dias*.\n\nSolicitamos que proceda à regularização no prazo de 48h. Caso exista alguma questão ou necessite de acordar um plano de pagamento, fale connosco e procuramos a melhor solução em conjunto.\n\nAgradecemos a sua atenção.\n\nObelisco Radical · Gestão de Cobranças`;
-    return `Exmo(a). ${invoice.client_name},\n\nServe a presente para informar V. Exa. que a fatura *${number}*, emitida em nome de V. Exa., no valor de *${amount}* e com data de vencimento a *${due}*, encontra-se em atraso há *${days} dias*.\n\nApesar das tentativas de contacto prévias, o valor permanece por liquidar. Solicitamos encarecidamente a regularização no prazo máximo de 5 dias úteis, findo o qual seremos forçados a encaminhar o processo para cobrança judicial, com os encargos legais e honorários inerentes a correrem por conta de V. Exa.\n\nCaso pretenda negociar um plano de pagamento, contacte-nos com urgência.\n\nAtenciosamente,\nObelisco Radical · Departamento de Cobranças`;
+    if (days <= 0) return `Olá ${name}, tudo bem? 👋\n\nAqui é da equipa ${companyName}. Enviamos este lembrete amigável da fatura *${number}* no valor de *${amount}*, com vencimento a *${due}*.\n\nSe já tiver efectuado o pagamento, por favor desconsidere esta mensagem. Caso contrário, agradecemos desde já a regularização.\n\nQualquer dúvida estamos ao seu dispor.\n\nCom os melhores cumprimentos,\n${companyName}`;
+    if (days <= 7) return `Olá ${name}, tudo bem? 👋\n\nAqui é da ${companyName}. Notámos que a fatura *${number}* no valor de *${amount}* venceu a *${due}* e ainda não foi liquidada (${days} dia${days === 1 ? '' : 's'} em atraso).\n\nPresumimos que se tenha tratado de um esquecimento. Agradecíamos que procedesse ao pagamento logo que possível. Se já efectuou a transferência, por favor confirme-nos para atualizarmos os nossos registos.\n\nObrigado pela preferência!\n\n${companyName}`;
+    if (days <= 30) return `Bom dia ${name},\n\nDa parte da ${companyName}, vimos por este meio alertar que a fatura *${number}* no valor de *${amount}*, com vencimento a *${due}*, está em atraso há *${days} dias*.\n\nSolicitamos que proceda à regularização no prazo de 48h. Caso exista alguma questão ou necessite de acordar um plano de pagamento, fale connosco e procuramos a melhor solução em conjunto.\n\nAgradecemos a sua atenção.\n\n${companyName} · Gestão de Cobranças`;
+    return `Exmo(a). ${invoice.client_name},\n\nServe a presente para informar V. Exa. que a fatura *${number}*, emitida em nome de V. Exa., no valor de *${amount}* e com data de vencimento a *${due}*, encontra-se em atraso há *${days} dias*.\n\nApesar das tentativas de contacto prévias, o valor permanece por liquidar. Solicitamos encarecidamente a regularização no prazo máximo de 5 dias úteis, findo o qual seremos forçados a encaminhar o processo para cobrança judicial, com os encargos legais e honorários inerentes a correrem por conta de V. Exa.\n\nCaso pretenda negociar um plano de pagamento, contacte-nos com urgência.\n\nAtenciosamente,\n${companyName} · Departamento de Cobranças`;
   };
 
   const sendWhatsAppReminder = async (invoice) => {

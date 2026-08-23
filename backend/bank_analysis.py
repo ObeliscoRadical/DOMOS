@@ -337,7 +337,7 @@ def _pre_categorize(desc: str, user_overrides: dict = None) -> Optional[str]:
     return None
 
 
-async def _ai_categorize_batch(transactions: list) -> list:
+async def _ai_categorize_batch(transactions: list, company_name: str = "Empresa") -> list:
     """Use AI to categorize transactions in batch."""
     try:
         from emergentintegrations.llm.chat import LlmChat, UserMessage
@@ -351,16 +351,17 @@ async def _ai_categorize_batch(transactions: list) -> list:
             return transactions
 
         batches = [uncategorized[i:i+40] for i in range(0, len(uncategorized), 40)]
+        c_name = company_name or "Empresa"
 
         for batch in batches:
             items = "\n".join([f"{i}: {t['description']} | {t['amount']}€" for i, t in enumerate(batch)])
-            prompt = f"""Categoriza estas transações bancárias de uma empresa portuguesa de eletricidade (Obelisco Radical).
+            prompt = f"""Categoriza estas transações bancárias de uma empresa portuguesa ({c_name}).
 Para cada linha, responde APENAS com o número e a categoria, uma por linha.
 
 Categorias possíveis:
 - fixo (rendas, seguros, telecoms, contabilidade, seg social)
 - variavel (combustível, portagens, refeições, material escritório)
-- obra (material elétrico, construção, fornecedores de obra)
+- obra (material elétrico/construção, ferramentas, fornecedores de obra)
 - receita (pagamentos de clientes, transferências recebidas)
 - imposto (IRC, IVA, IRS, retenções)
 - salario (ordenados, subsídios férias/natal)

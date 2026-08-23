@@ -125,7 +125,7 @@ class GuideReturnInput(BaseModel):
 
 class GuideCreate(BaseModel):
     work_id: Optional[str] = None
-    origin: str = "Armazém Obelisco"
+    origin: str = "Armazém Principal"
     destination: str = ""
     notes: str = ""
     assigned_employee_id: Optional[str] = None
@@ -324,7 +324,7 @@ def create_transport_guides_router(db, get_current_user: Callable):
             "assigned_employee_id": input.assigned_employee_id or "",
             "assigned_employee_name": (emp or {}).get("name", ""),
             "assigned_employee_email": (emp or {}).get("email", ""),
-            "origin": input.origin or "Armazém Obelisco",
+            "origin": input.origin or "Armazém Principal",
             "destination": input.destination or "",
             "expected_delivery_date": input.expected_delivery_date or "",
             "notes": input.notes or "",

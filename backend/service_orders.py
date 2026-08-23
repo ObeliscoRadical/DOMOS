@@ -28,7 +28,7 @@ TELEGRAM_ADMIN_CHAT_ID = os.environ.get('TELEGRAM_ADMIN_CHAT_ID')
 # Emergent native email (same pattern as CEO AI)
 EMAIL_BASE_URL = "https://integrations.emergentagent.com"
 EMAIL_KEY = os.environ.get('EMERGENT_EMAIL_KEY')
-EMAIL_FROM_NAME = os.environ.get('EMAIL_FROM_NAME', 'Obelisco Radical')
+EMAIL_FROM_NAME = os.environ.get('EMAIL_FROM_NAME', 'DOMOS')
 
 # Google Calendar config (optional)
 GOOGLE_CALENDAR_ID = os.environ.get('GOOGLE_CALENDAR_ID')
@@ -115,7 +115,7 @@ def _build_order_confirmation_html(order: dict) -> str:
             </table>
           </td></tr>
           <tr><td style="padding:20px 32px;background:#09090B;border-top:1px solid #27272A;">
-            <div style="font-size:11px;color:#52525B;text-align:center;">© {datetime.now().year} Obelisco Radical - Eletricidade</div>
+            <div style="font-size:11px;color:#52525B;text-align:center;">© {datetime.now().year} DOMOS — Gestão de Serviços</div>
           </td></tr>
         </table>
       </td></tr>
@@ -167,7 +167,7 @@ def _build_daily_briefing_html(admin_name: str, agenda_items: list, orders_today
       <tr><td align="center">
         <table width="600" cellpadding="0" cellspacing="0" style="background:#18181B;border-radius:18px;overflow:hidden;">
           <tr><td style="background:#09090B;padding:24px 32px;border-bottom:3px solid #FACC15;">
-            <div style="color:#FACC15;font-size:22px;font-weight:700;letter-spacing:1px;">OBELISCO RADICAL</div>
+            <div style="color:#FACC15;font-size:22px;font-weight:700;letter-spacing:1px;">DOMOS</div>
             <div style="color:#a1a1aa;font-size:11px;letter-spacing:2px;text-transform:uppercase;margin-top:2px;">Briefing Diário</div>
           </td></tr>
           <tr><td style="padding:32px;">
@@ -177,11 +177,11 @@ def _build_daily_briefing_html(admin_name: str, agenda_items: list, orders_today
             <div style="font-size:15px;color:#3B82F6;font-weight:700;margin:20px 0 10px;">⚡ NOVOS PEDIDOS</div>
             <table width="100%" cellpadding="0" cellspacing="0">{orders_rows}</table>
             <table width="100%" cellpadding="0" cellspacing="0" style="margin-top:24px;"><tr><td align="center">
-              <a href="{app_url}" style="display:inline-block;background:#FACC15;color:#09090B;text-decoration:none;font-weight:700;font-size:14px;padding:13px 28px;border-radius:999px;">Abrir Obelisco Manager</a>
+              <a href="{app_url}" style="display:inline-block;background:#FACC15;color:#09090B;text-decoration:none;font-weight:700;font-size:14px;padding:13px 28px;border-radius:999px;">Abrir DOMOS</a>
             </td></tr></table>
           </td></tr>
           <tr><td style="padding:20px 32px;background:#09090B;border-top:1px solid #27272A;">
-            <div style="font-size:11px;color:#52525B;text-align:center;">Briefing automático — Obelisco Radical © {datetime.now().year}</div>
+            <div style="font-size:11px;color:#52525B;text-align:center;">Briefing automático — DOMOS © {datetime.now().year}</div>
           </td></tr>
         </table>
       </td></tr>
@@ -462,7 +462,7 @@ def create_service_orders_router(db, get_current_user):
         # Email confirmation to client (Emergent native email)
         html = _build_order_confirmation_html(order)
         stype_label = SERVICE_TYPES.get(data.service_type, {}).get("label", data.service_type)
-        background_tasks.add_task(send_email_raw, data.email, f"Obelisco Radical — Pedido de {stype_label} recebido", html)
+        background_tasks.add_task(send_email_raw, data.email, f"DOMOS — Pedido de {stype_label} recebido", html)
 
         order.pop("_id", None)
         return order
@@ -906,7 +906,7 @@ def create_service_orders_router(db, get_current_user):
 
         app_url = os.environ.get("CORS_ORIGINS", "https://proposal-hub-56.emergent.host").split(",")[0].strip().strip('"')
         html = _build_daily_briefing_html(admin_name, agenda_items, orders_today, app_url)
-        ok = await send_email_raw(admin_email, f"Obelisco Radical — Briefing de {today}", html)
+        ok = await send_email_raw(admin_email, f"DOMOS — Briefing de {today}", html)
 
         # Also send push to all techs with briefing summary
         from push_notifications import send_push_to_all_techs, PushMessage
@@ -929,11 +929,11 @@ def create_service_orders_router(db, get_current_user):
         if not _is_admin(user):
             raise HTTPException(403, "Apenas administradores")
         html = f"""<div style="font-family:Arial;padding:20px;background:#09090B;color:#fff;">
-            <h2 style="color:#FACC15;">Obelisco Radical — Teste de Email</h2>
+            <h2 style="color:#FACC15;">DOMOS — Teste de Email</h2>
             <p>Se recebeu este email, o serviço está configurado correctamente.</p>
             <p style="color:#71717A;font-size:12px;">Enviado em {datetime.now(timezone.utc).strftime('%d/%m/%Y %H:%M UTC')}</p>
         </div>"""
-        ok = await send_email_raw(to, "Obelisco Radical — Teste de Email", html)
+        ok = await send_email_raw(to, "DOMOS — Teste de Email", html)
         return {"sent": ok, "to": to}
 
     return router

@@ -469,7 +469,7 @@ async def _run_llm_json(system_prompt: str, user_prompt: str) -> dict:
     return _extract_json_object("".join(chunks))
 
 
-async def _generate_analysis_report(context: dict, foco_extra: str) -> dict:
+async def _generate_analysis_report(context: dict, foco_extra: str, company_name: str = "Empresa") -> dict:
     compact_context = {
         "snapshot": context.get("snapshot"),
         "latest_bank_source": context.get("context_validation", {}).get("latest_bank_source"),
@@ -481,8 +481,9 @@ async def _generate_analysis_report(context: dict, foco_extra: str) -> dict:
         "work_margin_opportunities": context.get("work_margin_opportunities", [])[:6],
         "treasury": context.get("treasury"),
     }
+    c_name = company_name or "Empresa"
     system_prompt = (
-        "És o CFO Virtual da Obelisco Radical em Portugal. És rigoroso, frio, realista e orientado à sobrevivência de caixa. "
+        f"És o CFO Virtual da {c_name} em Portugal. És rigoroso, frio, realista e orientado à sobrevivência de caixa. "
         "Nunca inventas liquidez, nunca assumes recebimentos não listados no contexto e nunca sugeres pagamentos acima da liquidez disponível. "
         "Se a liquidez livre for zero ou negativa, assumes modo de sobrevivência e foco total em cobrança urgente, negociação dura e micro-cortes. "
         "Responde APENAS com JSON válido. Não uses markdown."
@@ -585,7 +586,7 @@ def _fallback_simulator_commentary(numbers: dict) -> dict:
     }
 
 
-async def _generate_simulator_commentary(context: dict, numbers: dict) -> dict:
+async def _generate_simulator_commentary(context: dict, numbers: dict, company_name: str = "Empresa") -> dict:
     compact_context = {
         "snapshot": context.get("snapshot"),
         "urgent_receivables": context.get("urgent_receivables", [])[:6],
@@ -594,8 +595,9 @@ async def _generate_simulator_commentary(context: dict, numbers: dict) -> dict:
         "assumptions": numbers.get("assumptions"),
         "projection": numbers.get("projection"),
     }
+    c_name = company_name or "Empresa"
     system_prompt = (
-        "És o CFO Virtual da Obelisco Radical. Explicas cenários de recuperação sem ilusões, sem promessas mágicas e com foco em execução real. "
+        f"És o CFO Virtual da {c_name}. Explicas cenários de recuperação sem ilusões, sem promessas mágicas e com foco em execução real. "
         "Responde APENAS com JSON válido."
     )
     user_prompt = (
@@ -690,7 +692,8 @@ def create_cfo_virtual_router(db, get_current_user):
         context = await _collect_context(db)
         if not context.get("context_validation", {}).get("can_generate_analysis"):
             raise HTTPException(status_code=400, detail="Carregue primeiro um extrato bancário para o CFO Virtual cruzar saldo real e movimentos recentes.")
-        ai_report = await _generate_analysis_report(context, input.foco_extra)
+        company_name = user.get("company_name") or "Empresa"
+        ai_report = await _generate_analysis_report(context, input.foco_extra, company_name=company_name)
         final_report = {
             "id": str(uuid.uuid4()),
             "created_at": datetime.now(timezone.utc).isoformat(),
@@ -711,8 +714,9 @@ def create_cfo_virtual_router(db, get_current_user):
         context = await _collect_context(db)
         if not context.get("context_validation", {}).get("can_generate_analysis"):
             raise HTTPException(status_code=400, detail="Carregue primeiro um extrato bancário para simular fôlego financeiro com base real.")
+        company_name = user.get("company_name") or "Empresa"
         numbers = _build_simulation_numbers(context, input.monthly_cost_cut, input.urgent_collection_boost, input.horizon_months)
-        commentary = await _generate_simulator_commentary(context, numbers)
+        commentary = await _generate_simulator_commentary(context, numbers, company_name=company_name)
         response = {
             "id": str(uuid.uuid4()),
             "created_at": datetime.now(timezone.utc).isoformat(),

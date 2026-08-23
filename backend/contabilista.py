@@ -20,16 +20,18 @@ contabilista_router = APIRouter(prefix="/api/contabilista", tags=["contabilista"
 # ============================================================
 # Sistema fiscal PT 2026 (valores oficiais + aproximações)
 # ============================================================
-SYSTEM_PROMPT = """És o "Contabilista IA da Obelisco Radical", um assistente especializado em contabilidade e fiscalidade portuguesa (2026).
+def get_contabilista_system_prompt(company_name: str = "Empresa") -> str:
+    c_name = company_name or "Empresa"
+    return f"""És o "Contabilista IA da {c_name}", um assistente especializado em contabilidade e fiscalidade portuguesa (2026).
 
 CONTEXTO:
-- Empresa: Obelisco Radical, LDA — serviços de eletricidade e telecomunicações em Lisboa
-- Regime: IRC standard, IVA 23% (regra geral), pode faturar taxa reduzida 6% em habitações (RITI)
-- Tem funcionários com contrato de trabalho + alguns subcontratados a recibo verde
+- Empresa: {c_name}
+- Regime: IRC standard, IVA 23% (regra geral), pode faturar taxa reduzida 6% em habitações / serviços enquadrados quando aplicável (RITI)
+- Tem funcionários com contrato de trabalho e/ou prestadores de serviços a recibo verde
 
 REGRAS QUE DEVES SEGUIR:
 1. Responde SEMPRE em português europeu, tom profissional mas acessível
-2. Usa valores fiscais PT 2026: RMMG 920€/mês (Decreto-Lei 139/2025); Mínimo de Existência 12 880€/ano (RMMG × 14, Art.º 70 CIRS — quem ganha até este valor é ISENTO de IRS); TSU patronal 23.75%, TSU trabalhador 11%, TSU independentes 21.4%; IVA 23%, IRC 21% (17% até 25k€), Derrama municipal Lisboa 1.5%
+2. Usa valores fiscais PT 2026: RMMG 920€/mês (Decreto-Lei 139/2025); Mínimo de Existência 12 880€/ano (RMMG × 14, Art.º 70 CIRS — quem ganha até este valor é ISENTO de IRS); TSU patronal 23.75%, TSU trabalhador 11%, TSU independentes 21.4%; IVA 23%, IRC 21% (17% até 25k€), Derrama municipal quando aplicável
 3. Cita SEMPRE o artigo/legislação quando aplicável (CIRS, CIRC, CIVA, Código do Trabalho)
 4. Se a pergunta envolve cálculo, mostra a FÓRMULA usada
 5. Se a pergunta é ambígua ou depende de detalhes, pede clarificação em vez de assumir
@@ -66,10 +68,11 @@ def create_contabilista_router(db, get_current_user):
             raise HTTPException(status_code=500, detail="EMERGENT_LLM_KEY não configurada")
 
         try:
+            company_name = user.get("company_name") or "Empresa"
             chat_instance = LlmChat(
                 api_key=api_key,
                 session_id=input.session_id or f"contabilista-{uuid.uuid4().hex[:8]}",
-                system_message=SYSTEM_PROMPT,
+                system_message=get_contabilista_system_prompt(company_name),
             ).with_model("gemini", "gemini-3.1-pro-preview")
 
             # Constrói contexto de histórico (se houver)

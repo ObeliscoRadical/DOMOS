@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Building2, Crown, PencilLine, Plus, Users2 } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { Building2, Crown, PencilLine, Plus, Users2, CreditCard } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
@@ -14,6 +15,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 const emptyCompanyForm = { name: '', subtitle: '', phone: '', email: '', website: '', address: '', nif: '' };
 
 export default function EmpresasPage() {
+  const navigate = useNavigate();
   const { user, refreshAuth } = useAuth();
   const [companiesData, setCompaniesData] = useState({ current_company_id: '', primary_company_id: '', companies: [] });
   const [loading, setLoading] = useState(true);
@@ -197,6 +199,9 @@ export default function EmpresasPage() {
                       <p className="text-xl font-black text-white">{company.name}</p>
                       {company.is_active && <Badge className="bg-yellow-400/15 text-yellow-300 border border-yellow-400/20">Ativa agora</Badge>}
                       {company.is_primary && <Badge className="bg-emerald-500/15 text-emerald-300 border border-emerald-500/20">Principal</Badge>}
+                      <Badge className="bg-purple-500/15 text-purple-300 border border-purple-500/20 uppercase font-mono text-[10px]">
+                        Plano {company.subscription?.plan || 'Starter'}
+                      </Badge>
                     </div>
                     <p className="mt-1 text-[11px] uppercase tracking-[0.18em] text-zinc-500">{company.slug}</p>
                     <p className="mt-2 text-sm text-zinc-400">{company.subtitle || 'Sem subtítulo definido'}</p>
@@ -235,6 +240,9 @@ export default function EmpresasPage() {
                 <div className="flex flex-wrap gap-2">
                   <Button data-testid={`manage-company-access-${company.id}`} onClick={() => fetchCompanyUsers(company)} className="rounded-full bg-yellow-400 text-zinc-950 hover:bg-yellow-500 font-semibold">
                     <Users2 size={16} className="mr-2" /> Gerir acessos
+                  </Button>
+                  <Button data-testid={`manage-company-subscription-${company.id}`} variant="outline" onClick={() => navigate('/planos')} className="rounded-full border-zinc-700 bg-zinc-950 text-zinc-200 hover:bg-zinc-800 font-semibold">
+                    <CreditCard size={16} className="mr-2" /> Subscrição & Faturação
                   </Button>
                 </div>
               </CardContent>

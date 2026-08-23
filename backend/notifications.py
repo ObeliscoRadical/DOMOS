@@ -94,13 +94,14 @@ async def _was_dispatched(db, channel: str, dispatch_key: str) -> bool:
     return bool(existing)
 
 
-def _build_treasury_email_html(title: str, message: str, link: str) -> str:
-    cta = f'<a href="{link}" style="display:inline-block;padding:12px 18px;border-radius:999px;background:#FACC15;color:#18181B;text-decoration:none;font-weight:700;">Abrir painel</a>' if (link or '').startswith('http') else '<div style="font-size:13px;color:#a1a1aa;line-height:1.7;">Abra o painel de Análise Bancária no Obelisco Manager para ver o detalhe.</div>'
+def _build_treasury_email_html(title: str, message: str, link: str, company_name: str = "DOMOS") -> str:
+    c_name = company_name or "DOMOS"
+    cta = f'<a href="{link}" style="display:inline-block;padding:12px 18px;border-radius:999px;background:#FACC15;color:#18181B;text-decoration:none;font-weight:700;">Abrir painel</a>' if (link or '').startswith('http') else f'<div style="font-size:13px;color:#a1a1aa;line-height:1.7;">Abra o painel de Análise Bancária no {c_name} para ver o detalhe.</div>'
     return f"""<!DOCTYPE html><html><body style=\"margin:0;background:#09090B;font-family:Arial,Helvetica,sans-serif;\">
     <table width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"background:#09090B;padding:32px 0;\"><tr><td align=\"center\">
       <table width=\"620\" cellpadding=\"0\" cellspacing=\"0\" style=\"background:#18181B;border-radius:18px;overflow:hidden;\">
         <tr><td style=\"background:#09090B;padding:24px 32px;border-bottom:3px solid #FACC15;\">
-          <div style=\"color:#FACC15;font-size:22px;font-weight:700;letter-spacing:1px;\">OBELISCO RADICAL</div>
+          <div style=\"color:#FACC15;font-size:22px;font-weight:700;letter-spacing:1px;\">{c_name.upper()}</div>
           <div style=\"color:#a1a1aa;font-size:11px;letter-spacing:2px;text-transform:uppercase;margin-top:2px;\">Alerta de Tesouraria</div>
         </td></tr>
         <tr><td style=\"padding:32px;\">
@@ -178,7 +179,7 @@ async def scan_and_dispatch_treasury_alerts(db) -> dict:
                         continue
                     ok = await send_email_raw(
                         email,
-                        f"Obelisco Manager — {alert['title']}",
+                        f"DOMOS — {alert['title']}",
                         _build_treasury_email_html(alert["title"], alert["message"], f"/analise-bancaria"),
                     )
                     if ok:

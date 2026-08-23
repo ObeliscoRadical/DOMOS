@@ -18,7 +18,7 @@ const STATUS_LABEL = {
 
 const emptyForm = {
   work_id: '',
-  origin: 'Armazém Obelisco',
+  origin: 'Armazém Principal',
   destination: '',
   notes: '',
   assigned_employee_id: '',

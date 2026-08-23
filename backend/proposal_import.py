@@ -20,7 +20,8 @@ from emergentintegrations.llm.chat import LlmChat, UserMessage, FileContentWithM
 
 logger = logging.getLogger(__name__)
 
-IMPORTS_DIR = Path("/app/backend/uploads/proposal_imports")
+BASE_DIR = Path(__file__).resolve().parent
+IMPORTS_DIR = BASE_DIR / "uploads" / "proposal_imports"
 IMPORTS_DIR.mkdir(parents=True, exist_ok=True)
 
 proposal_import_router = APIRouter(prefix="/api/proposal-import", tags=["proposal-import"])

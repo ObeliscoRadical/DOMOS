@@ -72,17 +72,22 @@ async function generatePDF(proposal, settings, logoBase64) {
   }
 
   // Company text
+  const companyName = settings?.company_info?.name || settings?.company_name || 'DOMOS';
+  const companySubtitle = settings?.company_info?.subtitle || 'Instalações & Serviços';
+  const companyContact = settings?.company_info?.phone || settings?.company_info?.email ? `${settings?.company_info?.phone || ''} | ${settings?.company_info?.email || ''}`.trim().replace(/^\||\|$/g, '').trim() : '';
+  const companyAddress = settings?.company_info?.address || settings?.company_info?.website || '';
+
   doc.setTextColor(255, 255, 255);
   doc.setFontSize(11);
   doc.setFont('helvetica', 'bold');
-  doc.text('OBELISCO RADICAL', 70, 18);
+  doc.text(companyName.toUpperCase(), 70, 18);
   doc.setFontSize(7);
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(161, 161, 170);
-  doc.text('ELETRICIDADE & TELECOMUNICAÇÕES', 70, 24);
+  doc.text(companySubtitle.toUpperCase(), 70, 24);
   doc.setFontSize(6);
-  doc.text('Tel: +351 911 132 401 | obeliscoradical@gmail.com', 70, 30);
-  doc.text('Grande Lisboa | www.obeliscoradical.pt', 70, 35);
+  if (companyContact) doc.text(companyContact, 70, 30);
+  if (companyAddress) doc.text(companyAddress, 70, 35);
 
   // PROPOSTA right (tier label removed from PDF - client does not see Básico/Profissional/Premium)
   doc.setTextColor(250, 204, 21);
@@ -317,16 +322,18 @@ async function generatePDF(proposal, settings, logoBase64) {
   doc.rect(0, pageH - 25, pageW, 0.8, 'F');
 
   // QR Code
+  const website = settings?.company_info?.website || 'https://domos.app';
   try {
-    const qrDataUrl = await QRCode.toDataURL('https://www.obeliscoradical.pt', { width: 200, margin: 1, color: { dark: '#FACC15', light: '#09090b' } });
+    const qrTarget = website.startsWith('http') ? website : `https://${website}`;
+    const qrDataUrl = await QRCode.toDataURL(qrTarget, { width: 200, margin: 1, color: { dark: '#FACC15', light: '#09090b' } });
     doc.addImage(qrDataUrl, 'PNG', pageW - 32, pageH - 23, 18, 18);
   } catch (e) { console.error('QR error:', e.message); }
 
   doc.setTextColor(161, 161, 170);
   doc.setFontSize(7);
-  doc.text('Obelisco Radical - Eletricidade & Telecomunicacoes', 15, pageH - 16);
-  doc.text('Tel: +351 911 132 401  |  obeliscoradical@gmail.com', 15, pageH - 11);
-  doc.text('www.obeliscoradical.pt  |  Grande Lisboa', 15, pageH - 6);
+  doc.text(`${companyName} ${companySubtitle ? `- ${companySubtitle}` : ''}`, 15, pageH - 16);
+  if (companyContact) doc.text(companyContact, 15, pageH - 11);
+  if (companyAddress) doc.text(companyAddress, 15, pageH - 6);
   doc.setTextColor(250, 204, 21);
 
   // Watermark
@@ -340,13 +347,17 @@ async function generatePDF(proposal, settings, logoBase64) {
   }
 
   doc.save(`Proposta_${proposal.label}_${proposal.client_name.replace(/\s/g, '_')}.pdf`);
-  toast.success('Proposta PDF gerada com logo!');
+  toast.success('Proposta PDF gerada!');
 }
 
-function sendWhatsApp(proposal) {
-  const phone = proposal.client_phone ? proposal.client_phone.replace(/\D/g, '') : '351911132401';
+function sendWhatsApp(proposal, companyName = 'DOMOS') {
+  const phone = proposal.client_phone ? proposal.client_phone.replace(/\D/g, '') : '';
+  if (!phone) {
+    toast.error('Telefone do cliente não especificado');
+    return;
+  }
   const fullPhone = phone.startsWith('351') ? phone : `351${phone}`;
-  const msg = `Ola ${proposal.client_name}, segue a proposta ${proposal.label} para "${proposal.title}" no valor de ${formatEuro(proposal.final_value)}. Obelisco Radical - Eletricidade`;
+  const msg = `Ola ${proposal.client_name}, segue a proposta ${proposal.label} para "${proposal.title}" no valor de ${formatEuro(proposal.final_value)}. ${companyName}`;
   window.open(`https://wa.me/${fullPhone}?text=${encodeURIComponent(msg)}`, '_blank');
 }
 
@@ -620,7 +631,7 @@ export default function PropostasPage() {
                             }} size="sm" className="flex-1 bg-yellow-400 text-zinc-950 hover:bg-yellow-500 rounded-full text-xs font-semibold">
                               <Download size={14} className="mr-1" /> PDF
                             </Button>
-                            <Button data-testid={`send-whatsapp-${p.id}`} onClick={() => sendWhatsApp(p)} size="sm" className="flex-1 bg-green-500 text-white hover:bg-green-600 rounded-full text-xs font-semibold">
+                            <Button data-testid={`send-whatsapp-${p.id}`} onClick={() => sendWhatsApp(p, settings?.company_info?.name || settings?.company_name || 'DOMOS')} size="sm" className="flex-1 bg-green-500 text-white hover:bg-green-600 rounded-full text-xs font-semibold">
                               <MessageCircle size={14} className="mr-1" /> WhatsApp
                             </Button>
                           </div>

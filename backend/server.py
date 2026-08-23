@@ -1775,7 +1775,7 @@ def _gcal_check_and_create(date_str, time_start, time_end, title, client_name=""
                 end_dt = end_dt.replace(tzinfo=timezone.utc)
             event = {
                 'summary': f"📅 {title}" + (f" - {client_name}" if client_name else ""),
-                'description': f"Agendamento Obelisco Manager\nCliente: {client_name}\nNotas: criado via Agenda",
+                'description': f"Agendamento DOMOS\nCliente: {client_name}\nNotas: criado via Agenda",
                 'location': location,
                 'start': {'dateTime': start_dt.isoformat(), 'timeZone': 'Europe/Lisbon'},
                 'end': {'dateTime': end_dt.isoformat(), 'timeZone': 'Europe/Lisbon'},
@@ -5367,6 +5367,10 @@ app.include_router(create_bank_analysis_router(db, get_current_user))
 # CFO Virtual / Recuperação de Crédito
 from cfo_virtual import create_cfo_virtual_router
 app.include_router(create_cfo_virtual_router(db, get_current_user))
+
+# Stripe Billing & Subscriptions
+from billing import create_billing_router
+app.include_router(create_billing_router(db, get_current_user))
 
 _default_origins = [
     *_build_cors_allow_list(),

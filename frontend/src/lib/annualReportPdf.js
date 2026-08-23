@@ -77,7 +77,7 @@ function drawCoverHeader(doc, meta) {
   doc.setTextColor(...YELLOW);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(11);
-  doc.text((companyName || 'Obelisco Radical').toUpperCase(), PAGE_W / 2, 80, { align: 'center' });
+  doc.text((companyName || 'DOMOS').toUpperCase(), PAGE_W / 2, 80, { align: 'center' });
 
   doc.setTextColor(...WHITE);
   doc.setFontSize(38);

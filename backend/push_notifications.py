@@ -136,8 +136,9 @@ def create_push_router(db, get_current_user):
     async def test_push(user=Depends(get_current_user)):
         """Send test push notification to current user."""
         user_id = str(user.get("sub") or user.get("id", ""))
+        company_name = user.get("company_name") or "DOMOS"
         msg = PushMessage(
-            title="Obelisco Radical",
+            title=company_name,
             body="Notificações push ativas! Vai receber alertas de agenda, pedidos e tarefas.",
             tag="test",
             url="/tech",

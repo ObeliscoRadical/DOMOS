@@ -29,7 +29,8 @@ from emergentintegrations.llm.chat import LlmChat, UserMessage, FileContentWithM
 
 logger = logging.getLogger(__name__)
 
-STOCK_INVOICES_DIR = Path("/app/backend/uploads/stock_invoices")
+BASE_DIR = Path(__file__).resolve().parent
+STOCK_INVOICES_DIR = BASE_DIR / "uploads" / "stock_invoices"
 STOCK_INVOICES_DIR.mkdir(parents=True, exist_ok=True)
 
 

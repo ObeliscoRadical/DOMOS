@@ -77,7 +77,7 @@ async def _handle_status_command(chat_id: str, db):
 async def _handle_help_command(chat_id: str):
     """Handle /help command."""
     await _send_message(chat_id,
-        "🤖 <b>Obelisco Bot — Comandos</b>\n\n"
+        "🤖 <b>DOMOS Bot — Comandos</b>\n\n"
         "/status — Contas previstas nos próximos 7 dias\n"
         "/resumo — Resumo financeiro do mês\n"
         "/help — Lista de comandos\n\n"

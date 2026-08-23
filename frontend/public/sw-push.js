@@ -1,8 +1,8 @@
 /* eslint-disable no-restricted-globals */
 
-// Service Worker for Push Notifications — Obelisco Radical
+// Service Worker for Push Notifications — DOMOS
 self.addEventListener('push', function(event) {
-  let data = { title: 'Obelisco Radical', body: 'Nova notificação' };
+  let data = { title: 'DOMOS', body: 'Nova notificação' };
 
   if (event.data) {
     try {
@@ -16,7 +16,7 @@ self.addEventListener('push', function(event) {
     body: data.body || '',
     icon: data.icon || '/logo192.png',
     badge: data.badge || '/logo192.png',
-    tag: data.tag || 'obelisco-' + Date.now(),
+    tag: data.tag || 'domos-' + Date.now(),
     vibrate: data.vibrate || [200, 100, 200],
     data: { url: data.url || '/' },
     actions: [
@@ -27,7 +27,7 @@ self.addEventListener('push', function(event) {
   };
 
   event.waitUntil(
-    self.registration.showNotification(data.title || 'Obelisco Radical', options)
+    self.registration.showNotification(data.title || 'DOMOS', options)
   );
 });
 
