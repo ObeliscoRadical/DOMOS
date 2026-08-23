@@ -394,7 +394,13 @@ async def register_tenant(input: RegisterTenantInput, request: Request, response
         "website": "",
         "address": "",
         "nif": "",
-        "status": "active",
+        "status": "pending_plan",
+        "subscription": {
+            "plan": None,
+            "status": "pending_plan",
+            "interval": "month",
+            "current_period_end": None,
+        },
         "is_default": False,
         "created_at": datetime.now(timezone.utc).isoformat(),
     }

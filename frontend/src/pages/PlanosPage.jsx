@@ -48,6 +48,8 @@ export default function PlanosPage() {
     }
   }, [searchParams]);
 
+  const isRequired = searchParams.get('required') === 'true' || subscriptionData?.subscription?.status === 'pending_plan' || !subscriptionData?.subscription?.plan;
+
   const handleCheckout = async (planId) => {
     setActionLoading(planId);
     try {
@@ -57,8 +59,10 @@ export default function PlanosPage() {
       });
       if (data.url) {
         if (data.simulated) {
-          toast.success(data.message || 'Plano ativado com sucesso em modo demonstração!');
-          await fetchBillingData();
+          toast.success(data.message || 'Plano ativado com sucesso! A entrar na plataforma...');
+          setTimeout(() => {
+            window.location.href = '/';
+          }, 1000);
         } else {
           window.location.href = data.url;
         }
@@ -102,6 +106,22 @@ export default function PlanosPage() {
 
   return (
     <div className="min-h-screen bg-zinc-950 p-4 sm:p-8 text-zinc-100 max-w-7xl mx-auto space-y-12">
+      {/* Onboarding Paywall Activation Banner */}
+      {isRequired && (
+        <div className="bg-gradient-to-r from-yellow-500/20 via-purple-500/20 to-yellow-500/20 border-2 border-yellow-400/60 rounded-3xl p-6 text-center space-y-2 animate-pulse">
+          <div className="flex items-center justify-center gap-2 text-yellow-400 font-black uppercase text-sm">
+            <Sparkles size={20} />
+            <span>Passo Obrigatório: Ativação da Conta</span>
+          </div>
+          <h2 className="text-xl sm:text-2xl font-black uppercase tracking-tight text-white">
+            Para desbloquear e começar a utilizar o DOMOS, selecione um dos planos abaixo
+          </h2>
+          <p className="text-xs sm:text-sm text-zinc-300 max-w-2xl mx-auto">
+            Escolha entre o plano <strong>Starter (€29/mês)</strong>, <strong>Pro (€79/mês)</strong> ou <strong>Enterprise (€199/mês)</strong>. O acesso total à plataforma será libertado imediatamente após a confirmação.
+          </p>
+        </div>
+      )}
+
       {/* Header & Hero */}
       <div className="text-center space-y-4 max-w-3xl mx-auto pt-4">
         <Badge variant="outline" className="border-yellow-400/40 text-yellow-400 bg-yellow-400/10 px-3 py-1 font-mono uppercase tracking-widest text-xs">

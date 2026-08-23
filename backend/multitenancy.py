@@ -381,10 +381,15 @@ async def resolve_company_context(raw_db, subject_doc: dict | None, preferred_co
             available_companies = [*available_companies, {"id": company.get("id", ""), "name": company.get("name", ""), "slug": company.get("slug", ""), "status": company.get("status", "active")}]
     if company_id:
         set_request_company_id(company_id)
+    sub = (company or {}).get("subscription") or {}
+    has_plan = bool(sub.get("plan") and sub.get("status") in ("active", "trialing")) or (company or {}).get("is_default", False)
     return {
         "company_id": company_id or "",
         "company_name": (company or {}).get("name", ""),
         "company_slug": (company or {}).get("slug", ""),
+        "company_status": (company or {}).get("status", "active"),
+        "company_subscription": sub,
+        "company_has_plan": has_plan,
         "primary_company_id": primary_company_id or company_id or "",
         "available_companies": available_companies,
     }

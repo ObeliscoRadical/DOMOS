@@ -63,8 +63,15 @@ export default function LoginPage() {
       const isSuper = user?.is_superadmin || user?.role === 'superadmin' || (user?.role === 'admin' && (emailLower.includes('admin') || emailLower.includes('obelisco') || emailLower.includes('domos') || emailLower.includes('diego')));
       if (isSuper) {
         navigate('/superadmin', { replace: true });
+      } else if (user?.__kind === 'tech') {
+        navigate('/tech', { replace: true });
       } else {
-        navigate(user?.__kind === 'tech' ? '/tech' : '/', { replace: true });
+        const hasPlan = user?.company_has_plan === true || user?.company_subscription?.status === 'active' || user?.company_subscription?.status === 'trialing' || Boolean(user?.company_subscription?.plan);
+        if (!hasPlan) {
+          navigate('/planos?required=true', { replace: true });
+        } else {
+          navigate('/', { replace: true });
+        }
       }
     } catch (err) {
       setError(formatApiError(err));
@@ -79,7 +86,7 @@ export default function LoginPage() {
     setLoading(true);
     try {
       await register(registerForm);
-      navigate('/', { replace: true });
+      navigate('/planos?required=true', { replace: true });
     } catch (err) {
       setError(formatApiError(err));
     } finally {

@@ -107,6 +107,16 @@ function ProtectedRoute({ children, module: moduleKey }) {
   if (!user) return <Navigate to="/login" replace />;
   // Se for técnico, redireciona-o para o portal técnico
   if (user.__kind === 'tech') return <Navigate to="/tech" replace />;
+
+  // Super Admin tem acesso irrestrito
+  if (isUserSuperAdmin(user)) return <Layout>{children}</Layout>;
+
+  // Verificar se a empresa tem plano ativo contratado
+  const hasActivePlan = user.company_has_plan === true || user.company_subscription?.status === 'active' || user.company_subscription?.status === 'trialing' || Boolean(user.company_subscription?.plan);
+  if (!hasActivePlan) {
+    return <Navigate to="/planos?required=true" replace />;
+  }
+
   // Verificação granular de módulo (se o Route especificou uma chave)
   if (moduleKey && user.role !== 'admin') {
     const perms = user.module_permissions;
@@ -130,6 +140,14 @@ function TechProtectedRoute({ children }) {
   const hasTechPerm = user.module_permissions?.tech_portal === true;
   if (!isTech && !isAdmin && !hasTechPerm) return <Navigate to="/" replace />;
   return <TechLayout>{children}</TechLayout>;
+}
+
+function PlanosProtectedRoute({ children }) {
+  const { user, loading } = useAuth();
+  if (loading) return <LoadingScreen />;
+  if (!user) return <Navigate to="/login" replace />;
+  if (user.__kind === 'tech') return <Navigate to="/tech" replace />;
+  return <Layout>{children}</Layout>;
 }
 
 function isUserSuperAdmin(user) {
@@ -206,8 +224,8 @@ function App() {
             <Route path="/pipeline" element={<ProtectedRoute module="obras"><PipelinePage /></ProtectedRoute>} />
             <Route path="/ponto-equilibrio" element={<ProtectedRoute module="ponto_equilibrio"><PontoEquilibrioPage /></ProtectedRoute>} />
             <Route path="/contabilista" element={<ProtectedRoute module="contabilista"><ContabilistaPage /></ProtectedRoute>} />
-            <Route path="/planos" element={<ProtectedRoute><PlanosPage /></ProtectedRoute>} />
-            <Route path="/faturacao" element={<ProtectedRoute><PlanosPage /></ProtectedRoute>} />
+            <Route path="/planos" element={<PlanosProtectedRoute><PlanosPage /></PlanosProtectedRoute>} />
+            <Route path="/faturacao" element={<PlanosProtectedRoute><PlanosPage /></PlanosProtectedRoute>} />
             <Route path="/definicoes" element={<ProtectedRoute module="configuracoes"><DefinicoesPage /></ProtectedRoute>} />
             <Route path="/mensagens-tecnicos" element={<ProtectedRoute module="funcionarios"><AdminMensagensTecnicosPage /></ProtectedRoute>} />
             <Route path="/caixa-obra" element={<ProtectedRoute module="obras"><CaixaObraPage /></ProtectedRoute>} />
