@@ -292,7 +292,6 @@ def create_billing_router(db, get_current_user):
                     "country": country_code,
                     "source_feature": input.source_feature or "",
                 },
-                },
                 success_url=success_url,
                 cancel_url=cancel_url,
             )
