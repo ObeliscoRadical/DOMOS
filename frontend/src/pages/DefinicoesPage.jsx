@@ -3,6 +3,7 @@ import api from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useBranding } from '../contexts/BrandingContext';
 import { useIndustry } from '../contexts/IndustryContext';
+import { useEntitlements } from '../contexts/EntitlementsContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -11,7 +12,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { BrandLogo } from '@/components/branding/BrandLogo';
 import { buildBrandingFromSettings } from '../lib/branding';
 import { toast } from 'sonner';
-import { Settings, Save, Building2, Percent, Shield, AlertTriangle, Brain, Trash2, Loader2, Wallet, Palette, Upload, RotateCcw, Briefcase, Zap, Check } from 'lucide-react';
+import { Settings, Save, Building2, Percent, Shield, AlertTriangle, Brain, Trash2, Loader2, Wallet, Palette, Upload, RotateCcw, Briefcase, Zap, Check, Lock, Sparkles } from 'lucide-react';
 
 const formatPct = (v) => `${v}%`;
 
@@ -19,6 +20,7 @@ export default function DefinicoesPage() {
   const { user } = useAuth();
   const { applyBrandingFromSettings } = useBranding();
   const { activities, availableIndustries, updateActivities, refreshProfile } = useIndustry();
+  const { maxActivities, isStart, isPro, requireFeature } = useEntitlements();
   const [settings, setSettings] = useState(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -61,6 +63,23 @@ export default function DefinicoesPage() {
       if (exists) {
         return prev.length > 1 ? prev.filter(x => x !== actId) : prev;
       } else {
+        // Verifica se ultrapassa o limite do plano atual
+        if (prev.length >= maxActivities) {
+          if (isStart) {
+            requireFeature(
+              'multi_industry_3',
+              'Expanda para até 3 Atividades no DOMOS Pro',
+              'O plano Start inclui 1 setor de atividade. Faça upgrade para o DOMOS Pro (€29,90/mês) para atuar em até 3 especialidades em simultâneo.'
+            );
+          } else if (isPro) {
+            requireFeature(
+              'multi_industry_unlimited',
+              'Multisserviços Ilimitados no DOMOS Complete',
+              'O plano Pro inclui até 3 setores de atividade. Faça upgrade para o DOMOS Complete (€59,90/mês) para desbloquear todas as especialidades sem limite.'
+            );
+          }
+          return prev;
+        }
         return [...prev, actId];
       }
     });
@@ -304,11 +323,16 @@ export default function DefinicoesPage() {
               <div className="pt-6 border-t border-zinc-800/80 space-y-4">
                 <div className="flex items-start justify-between gap-4 flex-wrap">
                   <div>
-                    <h4 className="text-base font-bold text-white flex items-center gap-2">
-                      <Briefcase size={18} className="text-yellow-400" /> Atividades Profissionais (Industry Profile)
-                    </h4>
+                    <div className="flex items-center gap-2">
+                      <h4 className="text-base font-bold text-white flex items-center gap-2">
+                        <Briefcase size={18} className="text-yellow-400" /> Atividades Profissionais (Industry Profile)
+                      </h4>
+                      <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded-full bg-yellow-400/10 border border-yellow-400/30 text-yellow-400">
+                        {maxActivities >= 99 ? 'Ilimitadas (Complete)' : `Máx. ${maxActivities} (${maxActivities === 1 ? 'Start' : 'Pro'})`}
+                      </span>
+                    </div>
                     <p className="text-xs text-zinc-400 mt-1 max-w-xl">
-                      Selecione um ou vários setores de atuação. O DOMOS adapta automaticamente terminologias, categorias de materiais, orçamentos, tipos de serviço e o raciocínio da IA.
+                      Selecione as suas áreas de atuação. O plano <strong>Start</strong> inclui 1 setor, o <strong>Pro</strong> até 3 setores e o <strong>Complete</strong> setores ilimitados.
                     </p>
                   </div>
                   <Button

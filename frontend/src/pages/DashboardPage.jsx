@@ -5,10 +5,12 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { BrandLogo } from '@/components/branding/BrandLogo';
 import { useBranding } from '../contexts/BrandingContext';
+import { useEntitlements } from '../contexts/EntitlementsContext';
+import { LockedFeatureCard } from '../components/monetization/LockedFeatureCard';
 import {
   Wallet, ArrowDownCircle, ArrowUpCircle, AlertTriangle, TrendingUp, TrendingDown,
   FileText, ClipboardList, HardHat, Package, Truck, HandCoins, PiggyBank,
-  ChevronRight, RefreshCw, CircleDot, CheckCircle2, Sparkles, Landmark, Calendar,
+  ChevronRight, RefreshCw, CircleDot, CheckCircle2, Sparkles, Landmark, Calendar, Lock,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { TreasurySummaryStrip } from '../components/TreasuryInsightsPanel';
@@ -25,6 +27,7 @@ const monthName = (m) => ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Ju
 
 export default function DashboardPage() {
   const { branding } = useBranding();
+  const { isStart, isPro, isComplete, planBadge, canAccess } = useEntitlements();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [userName, setUserName] = useState('');
@@ -64,7 +67,7 @@ export default function DashboardPage() {
 
   const { highlights, commercial, operational, stock, hr, recent_activity, period } = data;
   const isPositive = highlights.cash_month.amount >= 0;
-  const greeting = getGreeting(userName);
+  const greeting = userName ? `Olá, ${userName}` : 'Olá!';
   const miniRevenueVsExpenses = (data.monthly_revenue_vs_expenses || []).map(item => ({
     label: item.label,
     Receitas: item.revenue,
@@ -81,16 +84,30 @@ export default function DashboardPage() {
       <div className="grid gap-4 xl:grid-cols-[1.15fr,0.85fr] items-start">
         <div className="flex items-start justify-between flex-wrap gap-3">
           <div>
-            <h1 className="text-3xl sm:text-4xl font-black tracking-tight text-white flex items-center gap-2">
-              {greeting} <Sparkles size={24} style={{ color: 'var(--brand-primary)' }} />
-            </h1>
+            <div className="flex items-center gap-2.5">
+              <h1 className="text-3xl sm:text-4xl font-black tracking-tight text-white flex items-center gap-2">
+                {greeting} <Sparkles size={24} style={{ color: 'var(--brand-primary)' }} />
+              </h1>
+              <span className="text-[11px] font-black uppercase tracking-wider px-2.5 py-1 rounded-full bg-yellow-400/10 border border-yellow-400/30 text-yellow-400">
+                {isStart ? '⚡ Start (€9,90)' : isPro ? '★ Pro (€29,90)' : '👑 Complete'}
+              </span>
+            </div>
             <p className="text-zinc-400 mt-1 text-sm">
               Aqui tens um resumo do teu negócio em {monthName(period.month)} {period.year}.
             </p>
           </div>
-          <Button data-testid="refresh-dashboard" onClick={fetch} variant="outline" className="rounded-full brand-outline-button">
-            <RefreshCw size={14} className="mr-2" /> Atualizar
-          </Button>
+          <div className="flex items-center gap-2">
+            {!isComplete && (
+              <Link to="/planos">
+                <Button className="rounded-full bg-yellow-400 hover:bg-yellow-500 text-zinc-950 font-bold text-xs shadow-md">
+                  <Sparkles size={14} className="mr-1.5" /> Fazer Upgrade
+                </Button>
+              </Link>
+            )}
+            <Button data-testid="refresh-dashboard" onClick={fetch} variant="outline" className="rounded-full brand-outline-button">
+              <RefreshCw size={14} className="mr-2" /> Atualizar
+            </Button>
+          </div>
         </div>
 
         <div data-testid="dashboard-brand-card" className="rounded-[2rem] p-5 brand-soft-panel">
@@ -213,95 +230,65 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* Painel Fiscal */}
-      {taxAlerts && (taxAlerts.alerts?.length > 0 || taxAlerts.estimates?.total_tax_burden > 0) && (
-        <div className="bg-zinc-900 border border-zinc-800 rounded-3xl p-5" data-testid="fiscal-panel">
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-2">
-              <Landmark size={16} className="text-yellow-400" />
-              <h2 className="text-white font-black uppercase tracking-wide text-sm">Resumo Fiscal</h2>
-            </div>
-            <Link to="/analise-bancaria" className="text-xs text-zinc-400 hover:text-yellow-400 flex items-center gap-1">
-              Ver análise completa <ChevronRight size={12} />
-            </Link>
-          </div>
+      {/* Painel Fiscal & Radar de Tesouraria (Complete Tier) */}
+      {!canAccess('bank_analysis') ? (
+        <LockedFeatureCard
+          featureKey="bank_analysis"
+          title="Radar Fiscal & Inteligência Bancária"
+          description="Acompanhe IRC estimado, IVA trimestral, alertas da AT e conciliação bancária automática com IA."
+          benefits={[
+            "Estimativa automática de IRC e IVA",
+            "Radar de pressão de tesouraria a 30 dias",
+            "Importação de extratos bancários com IA",
+          ]}
+        />
+      ) : (
+        <>
+          {taxAlerts && (taxAlerts.alerts?.length > 0 || taxAlerts.estimates?.total_tax_burden > 0) && (
+            <div className="bg-zinc-900 border border-zinc-800 rounded-3xl p-5" data-testid="fiscal-panel">
+              <div className="flex items-center justify-between mb-4">
+                <div className="flex items-center gap-2">
+                  <Landmark size={16} className="text-yellow-400" />
+                  <h2 className="text-white font-black uppercase tracking-wide text-sm">Resumo Fiscal</h2>
+                </div>
+                <Link to="/analise-bancaria" className="text-xs text-zinc-400 hover:text-yellow-400 flex items-center gap-1">
+                  Ver análise completa <ChevronRight size={12} />
+                </Link>
+              </div>
 
-          {/* Fiscal KPIs */}
-          {taxAlerts.estimates?.total_tax_burden > 0 && (
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
-              <div className="rounded-xl px-3 py-2 bg-zinc-950 border border-zinc-800">
-                <div className="text-[10px] uppercase text-zinc-500 tracking-wide">IRC Estimado</div>
-                <div className="text-lg font-black text-orange-400 mt-0.5" translate="no">{fmtEuroFull(taxAlerts.estimates.irc_estimate)}</div>
-                <div className="text-[10px] text-zinc-600">Taxa efetiva: {(taxAlerts.estimates.irc_rate_effective || 0).toFixed(1)}%</div>
-              </div>
-              <div className="rounded-xl px-3 py-2 bg-zinc-950 border border-zinc-800">
-                <div className="text-[10px] uppercase text-zinc-500 tracking-wide">IVA Trimestral</div>
-                <div className="text-lg font-black text-orange-400 mt-0.5" translate="no">{fmtEuroFull(taxAlerts.estimates.iva_quarterly_estimate)}</div>
-              </div>
-              <div className="rounded-xl px-3 py-2 bg-zinc-950 border border-zinc-800">
-                <div className="text-[10px] uppercase text-zinc-500 tracking-wide">TSU Patronal</div>
-                <div className="text-lg font-black text-purple-400 mt-0.5" translate="no">{fmtEuroFull(taxAlerts.estimates.tsu_estimate)}</div>
-              </div>
-              <div className="rounded-xl px-3 py-2 bg-yellow-400/5 border border-yellow-400/20">
-                <div className="text-[10px] uppercase text-zinc-500 tracking-wide">Carga Total</div>
-                <div className="text-lg font-black text-yellow-400 mt-0.5" translate="no">{fmtEuroFull(taxAlerts.estimates.total_tax_burden)}</div>
-                <div className="text-[10px] text-zinc-600">{(taxAlerts.estimates.tax_rate_effective || 0).toFixed(1)}% da receita</div>
-              </div>
-            </div>
-          )}
-
-          {/* Próximos prazos */}
-          {taxAlerts.alerts?.length > 0 && (
-            <div>
-              <div className="text-xs uppercase text-zinc-500 font-bold mb-2 flex items-center gap-1">
-                <Calendar size={11} /> Próximos Prazos Fiscais
-              </div>
-              <div className="space-y-1.5">
-                {taxAlerts.alerts.slice(0, 5).map((a, i) => {
-                  const colors = {
-                    overdue: 'bg-red-500/10 border-red-500/20 text-red-300',
-                    urgent: 'bg-orange-500/10 border-orange-500/20 text-orange-300',
-                    soon: 'bg-yellow-500/10 border-yellow-500/20 text-yellow-300',
-                    upcoming: 'bg-zinc-950 border-zinc-800 text-zinc-300',
-                  };
-                  const cls = colors[a.status] || colors.upcoming;
-                  const emoji = { 'IVA': '📋', 'IRC-PPC': '🏛', 'IRC-MOD22': '📄', 'TSU': '👥', 'IRS-RET': '💼' }[a.type] || '📅';
-                  return (
-                    <div key={a.date + a.type + i} className={`flex items-center justify-between text-xs border rounded-xl px-3 py-2.5 ${cls}`}>
-                      <div className="flex items-center gap-2 min-w-0 flex-1">
-                        <span>{emoji}</span>
-                        <div className="min-w-0">
-                          <div className="font-bold truncate">{a.label}</div>
-                          <div className="text-[10px] opacity-60 truncate">{a.desc}</div>
-                        </div>
-                      </div>
-                      <div className="text-right flex-shrink-0 ml-3">
-                        <div className="font-mono font-bold">{new Date(a.date).toLocaleDateString('pt-PT', { day: '2-digit', month: '2-digit' })}</div>
-                        <div className="text-[10px]">
-                          {a.days_until < 0 ? <span className="text-red-400">{Math.abs(a.days_until)}d atraso</span>
-                            : a.days_until === 0 ? <span className="text-red-400 font-bold">HOJE</span>
-                            : <span>{a.days_until}d</span>}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+              {taxAlerts.estimates?.total_tax_burden > 0 && (
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+                  <div className="rounded-xl px-3 py-2 bg-zinc-950 border border-zinc-800">
+                    <div className="text-[10px] uppercase text-zinc-500 tracking-wide">IRC Estimado</div>
+                    <div className="text-lg font-black text-orange-400 mt-0.5" translate="no">{fmtEuroFull(taxAlerts.estimates.irc_estimate)}</div>
+                    <div className="text-[10px] text-zinc-600">Taxa efetiva: {(taxAlerts.estimates.irc_rate_effective || 0).toFixed(1)}%</div>
+                  </div>
+                  <div className="rounded-xl px-3 py-2 bg-zinc-950 border border-zinc-800">
+                    <div className="text-[10px] uppercase text-zinc-500 tracking-wide">IVA Trimestral</div>
+                    <div className="text-lg font-black text-orange-400 mt-0.5" translate="no">{fmtEuroFull(taxAlerts.estimates.iva_quarterly_estimate)}</div>
+                  </div>
+                  <div className="rounded-xl px-3 py-2 bg-zinc-950 border border-zinc-800">
+                    <div className="text-[10px] uppercase text-zinc-500 tracking-wide">TSU Patronal</div>
+                    <div className="text-lg font-black text-purple-400 mt-0.5" translate="no">{fmtEuroFull(taxAlerts.estimates.tsu_estimate)}</div>
+                  </div>
+                  <div className="rounded-xl px-3 py-2 bg-yellow-400/5 border border-yellow-400/20">
+                    <div className="text-[10px] uppercase text-zinc-500 tracking-wide">Carga Total</div>
+                    <div className="text-lg font-black text-yellow-400 mt-0.5" translate="no">{fmtEuroFull(taxAlerts.estimates.total_tax_burden)}</div>
+                    <div className="text-[10px] text-zinc-600">{(taxAlerts.estimates.tax_rate_effective || 0).toFixed(1)}% da receita</div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
-          {!taxAlerts.estimates?.total_tax_burden && !taxAlerts.alerts?.length && (
-            <p className="text-xs text-zinc-500 text-center py-2">Carregue um extrato bancário na <Link to="/analise-bancaria" className="text-yellow-400 hover:underline">Análise Bancária</Link> para ver estimativas fiscais.</p>
-          )}
-        </div>
+          <TreasurySummaryStrip
+            insights={treasury}
+            loading={loading}
+            title="Radar de tesouraria"
+            linkTo="/analise-bancaria"
+          />
+        </>
       )}
-
-      <TreasurySummaryStrip
-        insights={treasury}
-        loading={loading}
-        title="Radar de tesouraria"
-        linkTo="/analise-bancaria"
-      />
 
       {miniRevenueVsExpenses.length > 0 && (
         <div data-testid="dashboard-mini-revenue-expenses" className="rounded-[28px] border border-zinc-800 bg-zinc-900/70 p-5">
