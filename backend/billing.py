@@ -217,33 +217,10 @@ def create_billing_router(db, get_current_user):
 
         stripe_key = get_stripe_key()
         if not stripe_key:
-            logger.warning("Stripe key ausente. Aplicando upgrade simulado imediato para a empresa %s", company_id)
-            period_end = (datetime.now(timezone.utc) + timedelta(days=365 if input.interval == "year" else 30)).isoformat()
-            await db.raw.companies.update_one(
-                {"id": company_id},
-                {"$set": {
-                    "subscription": {
-                        "plan": target_plan_id,
-                        "status": "active",
-                        "interval": input.interval,
-                        "current_period_end": period_end,
-                        "updated_at": datetime.now(timezone.utc).isoformat(),
-                    }
-                }}
+            raise HTTPException(
+                status_code=503,
+                detail="O processamento de pagamentos com Stripe ainda não está configurado no servidor. Configure a chave STRIPE_SECRET_KEY.",
             )
-            # Log de upgrade concluído
-            await _log_monetization_event(
-                company_id=company_id,
-                user=user,
-                event_name="upgrade_completed",
-                target_plan=target_plan_id,
-                source_feature=input.source_feature,
-            )
-            return {
-                "url": success_url.replace("{CHECKOUT_SESSION_ID}", f"sim_{uuid.uuid4().hex[:12]}"),
-                "simulated": True,
-                "message": f"Plano {plan['name']} ativado com sucesso! As suas novas funcionalidades já estão disponíveis.",
-            }
 
         stripe.api_key = stripe_key
 

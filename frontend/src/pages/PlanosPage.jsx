@@ -65,20 +65,13 @@ export default function PlanosPage() {
         interval: billingInterval,
         source_feature: searchParams.get('feature') || 'planos_page',
       });
-      if (data.url) {
-        if (data.simulated) {
-          toast.success(data.message || 'Plano ativado com sucesso!');
-          await fetchBillingData();
-          await refreshEntitlements();
-          if (isRequired) {
-            setTimeout(() => { navigate('/'); }, 1200);
-          }
-        } else {
-          window.location.href = data.url;
-        }
+      if (data?.url) {
+        window.location.href = data.url;
+      } else {
+        toast.error('Não foi possível gerar a página de pagamento');
       }
     } catch (err) {
-      toast.error(err?.response?.data?.detail || 'Erro ao iniciar checkout');
+      toast.error(err?.response?.data?.detail || 'Erro ao iniciar checkout com o Stripe');
     } finally {
       setActionLoading(null);
     }
