@@ -55,9 +55,9 @@ const salariosItems = [
 const adminItems = [
   { path: '/superadmin', label: 'Painel Master (SaaS)', icon: Crown, mod: 'configuracoes' },
   { path: '/planos', label: 'Planos & Subscrição', icon: CreditCard, mod: 'configuracoes' },
-  { path: '/materiais', label: 'Materiais', icon: Package, mod: 'materiais' },
-  { path: '/mao-de-obra', label: 'Mão de Obra', icon: Users, mod: 'materiais' },
-  { path: '/produtividades', label: 'Produtividades', icon: Timer, mod: 'materiais' },
+  { path: '/materiais', label: 'Materiais & Stock', icon: Package, mod: 'materiais', feature: 'materials_stock' },
+  { path: '/mao-de-obra', label: 'Mão de Obra', icon: Users, mod: 'materiais', feature: 'materials_stock' },
+  { path: '/produtividades', label: 'Produtividades', icon: Timer, mod: 'materiais', feature: 'kpis_operacionais' },
   { path: '/empresas', label: 'Empresas', icon: Building2, mod: 'utilizadores' },
   { path: '/utilizadores', label: 'Utilizadores', icon: UserCog, mod: 'utilizadores' },
   { path: '/biblioteca', label: 'Biblioteca', icon: BookOpen, mod: 'biblioteca' },
@@ -242,19 +242,30 @@ export default function Sidebar() {
         )}
         {adminItems.filter(it => canSee(user, it.mod)).map(item => {
           const isActive = location.pathname === item.path;
+          const isLocked = item.feature && !canAccess(item.feature);
           return (
             <Link
               key={item.path}
               to={item.path}
+              onClick={(e) => handleNavClick(e, item)}
               data-testid={`nav-${item.path.replace('/', '')}`}
-              className={`flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-300 ${
+              className={`flex items-center justify-between px-4 py-2.5 rounded-xl transition-all duration-300 ${
                 isActive
-                ? 'brand-active-nav font-semibold'
+                  ? 'brand-active-nav font-semibold'
+                  : isLocked
+                  ? 'text-zinc-600 hover:text-zinc-400 hover:bg-zinc-900/40'
                   : 'text-zinc-500 hover:text-white hover:bg-zinc-800'
               }`}
             >
-              <item.icon size={18} />
-              <span className="text-xs font-medium">{item.label}</span>
+              <div className="flex items-center gap-3">
+                <item.icon size={18} />
+                <span className="text-xs font-medium">{item.label}</span>
+              </div>
+              {isLocked && (
+                <span className="flex items-center gap-1 text-[9px] font-bold text-yellow-400/80 bg-yellow-400/10 border border-yellow-400/20 px-1.5 py-0.5 rounded">
+                  <Lock size={9} />
+                </span>
+              )}
             </Link>
           );
         })}
