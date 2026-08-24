@@ -49,30 +49,7 @@ db = MultiTenantDatabase(raw_db)
 # App
 app = FastAPI()
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[
-        "https://app-domos.up.railway.app",
-    ],
-    allow_credentials=True,
-    allow_methods=[
-        "GET",
-        "POST",
-        "PUT",
-        "PATCH",
-        "DELETE",
-        "OPTIONS",
-    ],
-    allow_headers=[
-        "Accept",
-        "Accept-Language",
-        "Content-Language",
-        "Content-Type",
-        "Authorization",
-        "X-Company-Id",
-        "X-Requested-With",
-    ],
-)
+
 
 @app.get("/api/health")
 async def health_check():
@@ -119,7 +96,11 @@ def _get_client_ip(request: Request) -> str:
 
 
 def _build_cors_allow_list() -> List[str]:
-    values = []
+    values = [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "https://app-domos.up.railway.app",
+    ]
     for key in ("CORS_ORIGINS", "FRONTEND_URL"):
         raw = os.environ.get(key)
         if not raw:
