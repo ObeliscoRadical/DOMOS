@@ -126,8 +126,9 @@ export default function PlanosPage() {
     }
   };
 
-  const currentPlanId = subscriptionData?.subscription?.plan || 'start';
-  const currentStatus = subscriptionData?.subscription?.status || 'active';
+  const hasRealSubscription = subscriptionData?.subscription?.status === 'active' && Boolean(subscriptionData?.subscription?.plan);
+  const currentPlanId = hasRealSubscription ? subscriptionData.subscription.plan : null;
+  const currentStatus = subscriptionData?.subscription?.status || (isRequired ? 'pending_plan' : 'active');
   const usage = subscriptionData?.usage || {};
 
   const getPlanRank = (pId) => {
