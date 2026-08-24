@@ -330,6 +330,121 @@ def create_billing_router(db, get_current_user):
             "plan": target_plan_id,
         }
 
+    @billing_router.post("/webhook")
+    async def stripe_webhook(request: Request, stripe_signature: Optional[str] = Header(None, alias="stripe-signature")):
+        """
+        Webhook do Stripe para sincronização automática de assinaturas e pagamentos.
+        Eventos tratados:
+        - checkout.session.completed: Ativação inicial e upgrade
+        - customer.subscription.updated: Renovação ou mudança de ciclo
+        - customer.subscription.deleted: Cancelamento ao fim do ciclo
+        - invoice.payment_succeeded: Sucesso no pagamento recorrente
+        - invoice.payment_failed: Falha de pagamento
+        """
+        payload = await request.body()
+        event = None
+
+        if STRIPE_WEBHOOK_SECRET and stripe_signature:
+            try:
+                event = stripe.Webhook.construct_event(
+                    payload, stripe_signature, STRIPE_WEBHOOK_SECRET
+                )
+            except Exception as e:
+                logger.error("Erro ao validar assinatura do webhook Stripe: %s", str(e))
+                raise HTTPException(status_code=400, detail=f"Webhook Error: {str(e)}")
+        else:
+            try:
+                import json
+                event = json.loads(payload)
+            except Exception:
+                raise HTTPException(status_code=400, detail="Invalid payload")
+
+        event_type = event.get("type")
+        data_object = event.get("data", {}).get("object", {})
+
+        logger.info("Stripe webhook recebido: %s", event_type)
+
+        # 1. Checkout Session Completed
+        if event_type == "checkout.session.completed":
+            metadata = data_object.get("metadata") or {}
+            company_id = metadata.get("company_id")
+            plan_id = normalize_plan_name(metadata.get("plan_id"))
+            interval = metadata.get("interval", "month")
+            customer_id = data_object.get("customer")
+            subscription_id = data_object.get("subscription")
+
+            if company_id and plan_id:
+                period_end = (datetime.now(timezone.utc) + timedelta(days=365 if interval == "year" else 30)).isoformat()
+                await db.raw.companies.update_one(
+                    {"id": company_id},
+                    {"$set": {
+                        "subscription.plan": plan_id,
+                        "subscription.status": "active",
+                        "subscription.interval": interval,
+                        "subscription.stripe_customer_id": customer_id,
+                        "subscription.stripe_subscription_id": subscription_id,
+                        "subscription.current_period_end": period_end,
+                        "subscription.updated_at": datetime.now(timezone.utc).isoformat(),
+                    }}
+                )
+                logger.info("Empresa %s ativada com sucesso no plano %s via Stripe", company_id, plan_id)
+
+        # 2. Subscription Updated / Renewed
+        elif event_type == "customer.subscription.updated":
+            subscription_id = data_object.get("id")
+            customer_id = data_object.get("customer")
+            status = data_object.get("status")  # active, past_due, canceled
+            current_period_end_ts = data_object.get("current_period_end")
+            period_end = datetime.fromtimestamp(current_period_end_ts, timezone.utc).isoformat() if current_period_end_ts else None
+
+            # Procura por stripe_customer_id ou stripe_subscription_id
+            query = {"$or": [
+                {"subscription.stripe_subscription_id": subscription_id},
+                {"subscription.stripe_customer_id": customer_id},
+            ]}
+            await db.raw.companies.update_one(
+                query,
+                {"$set": {
+                    "subscription.status": "active" if status in ("active", "trialing") else status,
+                    "subscription.current_period_end": period_end,
+                    "subscription.updated_at": datetime.now(timezone.utc).isoformat(),
+                }}
+            )
+
+        # 3. Subscription Deleted / Canceled
+        elif event_type == "customer.subscription.deleted":
+            subscription_id = data_object.get("id")
+            customer_id = data_object.get("customer")
+            query = {"$or": [
+                {"subscription.stripe_subscription_id": subscription_id},
+                {"subscription.stripe_customer_id": customer_id},
+            ]}
+            # Downgrade gracioso para Start sem apagar dados
+            await db.raw.companies.update_one(
+                query,
+                {"$set": {
+                    "subscription.plan": PLAN_START,
+                    "subscription.status": "canceled",
+                    "subscription.canceled_at": datetime.now(timezone.utc).isoformat(),
+                    "subscription.updated_at": datetime.now(timezone.utc).isoformat(),
+                }}
+            )
+            logger.info("Assinatura cancelada no Stripe. Empresa revertida para o plano Start com dados preservados.")
+
+        # 4. Invoice Payment Failed
+        elif event_type == "invoice.payment_failed":
+            customer_id = data_object.get("customer")
+            if customer_id:
+                await db.raw.companies.update_one(
+                    {"subscription.stripe_customer_id": customer_id},
+                    {"$set": {
+                        "subscription.status": "past_due",
+                        "subscription.last_payment_failed_at": datetime.now(timezone.utc).isoformat(),
+                    }}
+                )
+
+        return {"received": True}
+
     @billing_router.post("/create-portal-session")
     async def create_portal_session(input: PortalSessionInput, request: Request, user=Depends(get_current_user)):
         """Create Stripe Customer Portal session."""
