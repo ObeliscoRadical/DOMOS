@@ -194,8 +194,8 @@ function App() {
         <IndustryProvider>
           <EntitlementsProvider>
             <Toaster richColors position="top-right" />
-            <UpsellModal />
             <BrowserRouter>
+              <UpsellModal />
               <Routes>
                 <Route path="/login" element={<LoginPage />} />
                 <Route path="/privacidade" element={<PrivacidadePage />} />
