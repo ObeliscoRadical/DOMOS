@@ -3,6 +3,7 @@ import api from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useBranding } from '../contexts/BrandingContext';
 import { useIndustry } from '../contexts/IndustryContext';
+import { useCountry } from '../contexts/CountryContext';
 import { useEntitlements } from '../contexts/EntitlementsContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -12,7 +13,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { BrandLogo } from '@/components/branding/BrandLogo';
 import { buildBrandingFromSettings } from '../lib/branding';
 import { toast } from 'sonner';
-import { Settings, Save, Building2, Percent, Shield, AlertTriangle, Brain, Trash2, Loader2, Wallet, Palette, Upload, RotateCcw, Briefcase, Zap, Check, Lock, Sparkles } from 'lucide-react';
+import { Settings, Save, Building2, Percent, Shield, AlertTriangle, Brain, Trash2, Loader2, Wallet, Palette, Upload, RotateCcw, Briefcase, Zap, Check, Lock, Sparkles, Globe } from 'lucide-react';
 
 const formatPct = (v) => `${v}%`;
 
@@ -20,12 +21,14 @@ export default function DefinicoesPage() {
   const { user } = useAuth();
   const { applyBrandingFromSettings } = useBranding();
   const { activities, availableIndustries, updateActivities, refreshProfile } = useIndustry();
+  const { country, countryConfig, changeCountry, countriesList } = useCountry();
   const { maxActivities, isStart, isPro, requireFeature } = useEntitlements();
   const [settings, setSettings] = useState(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [selectedActivities, setSelectedActivities] = useState(['eletricidade']);
   const [savingActivities, setSavingActivities] = useState(false);
+  const [savingCountry, setSavingCountry] = useState(false);
 
   const fetchSettings = useCallback(async () => {
     try {
@@ -313,10 +316,65 @@ export default function DefinicoesPage() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {['name', 'subtitle', 'phone', 'email', 'website', 'address', 'nif'].map(field => (
                   <div key={field}>
-                    <Label className="text-zinc-400 text-xs capitalize">{field === 'nif' ? 'NIF' : field}</Label>
+                    <Label className="text-zinc-400 text-xs capitalize">{field === 'nif' ? (countryConfig?.tax_identification?.label || 'NIF') : field}</Label>
                     <Input value={settings.company_info?.[field] || ''} onChange={e => updateCompany(field, e.target.value)} className="mt-1 bg-zinc-800 border-zinc-700 text-white rounded-xl" />
                   </div>
                 ))}
+              </div>
+
+              {/* País de Operação (Country Engine) */}
+              <div className="pt-6 border-t border-zinc-800/80 space-y-4">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h4 className="text-base font-bold text-white flex items-center gap-2">
+                      <Globe size={18} className="text-yellow-400" /> País de Operação & Região Fiscal
+                    </h4>
+                    <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded-full bg-zinc-800 border border-zinc-700 text-zinc-300">
+                      {countryConfig?.name || country}
+                    </span>
+                  </div>
+                  <p className="text-xs text-zinc-400 mt-1 max-w-xl">
+                    Adapta automaticamente as regras fiscais (IVA/ISS), moeda ({countryConfig?.currency?.symbol || '€'}), formatos de documento ({countryConfig?.tax_identification?.label || 'NIF'}) e referências a normas técnicas de cada país.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                  {countriesList.map((c) => {
+                    const isSelected = country === c.code;
+                    return (
+                      <button
+                        key={c.code}
+                        type="button"
+                        onClick={async () => {
+                          setSavingCountry(true);
+                          try {
+                            await changeCountry(c.code);
+                            toast.success(`País alterado para ${c.name} com sucesso!`);
+                          } catch {
+                            toast.error('Erro ao atualizar país de operação');
+                          } finally {
+                            setSavingCountry(false);
+                          }
+                        }}
+                        disabled={savingCountry}
+                        className={`p-4 rounded-2xl border text-left transition-all flex items-center justify-between gap-3 ${
+                          isSelected
+                            ? 'border-yellow-400 bg-yellow-400/10 text-white shadow-[0_0_15px_rgba(250,204,21,0.12)]'
+                            : 'border-zinc-800 bg-zinc-950/60 text-zinc-400 hover:border-zinc-700 hover:bg-zinc-900/60'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3">
+                          <span className="text-2xl">{c.flag}</span>
+                          <div>
+                            <p className="text-sm font-bold text-white">{c.name}</p>
+                            <p className="text-xs text-zinc-400">{c.currency} ({c.symbol})</p>
+                          </div>
+                        </div>
+                        <span className={`h-3 w-3 rounded-full ${isSelected ? 'bg-yellow-400 shadow-[0_0_8px_#facc15]' : 'bg-zinc-700'}`} />
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               {/* Atividades Profissionais & Presets */}

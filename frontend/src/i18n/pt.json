@@ -1,0 +1,39 @@
+{
+  "common": {
+    "dashboard": "Dashboard",
+    "budgets": "Orçamentos",
+    "proposals": "Propostas",
+    "works": "Obras",
+    "expenses": "Despesas",
+    "invoices": "Faturas",
+    "schedule": "Agenda",
+    "materials": "Materiais & Stock",
+    "labor": "Mão de Obra",
+    "clients": "Clientes",
+    "settings": "Definições",
+    "plans": "Planos & Subscrição",
+    "save": "Guardar",
+    "cancel": "Cancelar",
+    "upgrade": "Evoluir Plano",
+    "active": "Ativo",
+    "locked": "Bloqueado",
+    "loading": "A carregar..."
+  },
+  "dashboard": {
+    "hello": "Olá",
+    "to_receive": "A Receber",
+    "to_pay": "A Pagar",
+    "month_cash": "Caixa do Mês",
+    "alerts": "Alertas",
+    "all_good": "Tudo em ordem",
+    "quick_actions": "Ações Rápidas",
+    "commercial_activity": "Atividade Comercial",
+    "operational_activity": "Atividade Operacional"
+  },
+  "country": {
+    "label": "País de Operação",
+    "tax_id": "NIF",
+    "tax_system": "IVA",
+    "currency_symbol": "€"
+  }
+}

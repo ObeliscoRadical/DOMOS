@@ -2,6 +2,7 @@ import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
 import { BrandingProvider } from "./contexts/BrandingContext";
 import { IndustryProvider } from "./contexts/IndustryContext";
+import { CountryProvider } from "./contexts/CountryContext";
 import { EntitlementsProvider } from "./contexts/EntitlementsContext";
 import { UpsellModal } from "./components/monetization/UpsellModal";
 import { Toaster } from "sonner";
@@ -192,11 +193,12 @@ function App() {
     <AuthProvider>
       <BrandingProvider>
         <IndustryProvider>
-          <EntitlementsProvider>
-            <Toaster richColors position="top-right" />
-            <BrowserRouter>
-              <UpsellModal />
-              <Routes>
+          <CountryProvider>
+            <EntitlementsProvider>
+              <Toaster richColors position="top-right" />
+              <BrowserRouter>
+                <UpsellModal />
+                <Routes>
                 <Route path="/login" element={<LoginPage />} />
                 <Route path="/privacidade" element={<PrivacidadePage />} />
                 <Route path="/public/sign/:token" element={<PublicSignPage />} />
@@ -257,9 +259,10 @@ function App() {
               </Routes>
             </BrowserRouter>
           </EntitlementsProvider>
-        </IndustryProvider>
-      </BrandingProvider>
-    </AuthProvider>
+        </CountryProvider>
+      </IndustryProvider>
+    </BrandingProvider>
+  </AuthProvider>
   );
 }
 

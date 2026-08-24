@@ -5402,6 +5402,10 @@ app.include_router(create_pt_vat_router(get_current_user))
 from industry_profiles import create_industry_profiles_router
 app.include_router(create_industry_profiles_router(db, get_current_user, raw_db))
 
+# Country Engine (Localização Portugal, Espanha e Brasil)
+from country_engine import create_country_router
+app.include_router(create_country_router(db, get_current_user, raw_db))
+
 _default_origins = [
     *_build_cors_allow_list(),
 ]

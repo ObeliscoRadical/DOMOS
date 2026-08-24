@@ -1,0 +1,39 @@
+{
+  "common": {
+    "dashboard": "Painel Principal",
+    "budgets": "Orçamentos",
+    "proposals": "Propostas Comerciais",
+    "works": "Obras e Serviços",
+    "expenses": "Despesas",
+    "invoices": "Notas Fiscais",
+    "schedule": "Agenda",
+    "materials": "Materiais e Estoque",
+    "labor": "Mão de Obra",
+    "clients": "Clientes",
+    "settings": "Configurações",
+    "plans": "Planos e Assinatura",
+    "save": "Salvar",
+    "cancel": "Cancelar",
+    "upgrade": "Fazer Upgrade",
+    "active": "Ativo",
+    "locked": "Bloqueado",
+    "loading": "Carregando..."
+  },
+  "dashboard": {
+    "hello": "Olá",
+    "to_receive": "A Receber",
+    "to_pay": "A Pagar",
+    "month_cash": "Fluxo de Caixa",
+    "alerts": "Alertas",
+    "all_good": "Tudo em dia",
+    "quick_actions": "Ações Rápidas",
+    "commercial_activity": "Atividade Comercial",
+    "operational_activity": "Atividade Operacional"
+  },
+  "country": {
+    "label": "País de Operação",
+    "tax_id": "CNPJ / CPF",
+    "tax_system": "ISS / Simples",
+    "currency_symbol": "R$"
+  }
+}

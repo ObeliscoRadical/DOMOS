@@ -3,6 +3,7 @@ import { LayoutDashboard, FileText, ClipboardList, HardHat, CalendarDays, LogOut
 import { useAuth } from '../contexts/AuthContext';
 import { useBranding } from '../contexts/BrandingContext';
 import { useIndustry } from '../contexts/IndustryContext';
+import { useCountry } from '../contexts/CountryContext';
 import { useEntitlements } from '../contexts/EntitlementsContext';
 import { useUnreadAdminMessages } from '../hooks/useUnreadAdminMessages';
 import { CompanySwitcher } from './CompanySwitcher';
@@ -78,6 +79,7 @@ export default function Sidebar() {
   const { user, logout } = useAuth();
   const { branding } = useBranding();
   const { hasActivity, displayName, isMultiService, activities } = useIndustry();
+  const { country, countryConfig } = useCountry();
   const { canAccess, requireFeature } = useEntitlements();
   const unreadAdmin = useUnreadAdminMessages();
 
@@ -111,10 +113,14 @@ export default function Sidebar() {
         />
         <CompanySwitcher className="mt-4" />
 
-        {/* Industry Profile Indicator */}
+        {/* Industry & Country Profile Indicators */}
         <div className="mt-3 flex items-center gap-1.5 flex-wrap" data-testid="sidebar-industry-badges">
           <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-yellow-400/10 border border-yellow-400/30 text-yellow-400">
             {isMultiService ? `⚡ Multi (${activities?.length || 1})` : `⚡ ${displayName}`}
+          </span>
+          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-zinc-800 border border-zinc-700 text-zinc-300 flex items-center gap-1" title={countryConfig?.name || country}>
+            <span>{countryConfig?.flag || (country === 'BR' ? '🇧🇷' : country === 'ES' ? '🇪🇸' : '🇵🇹')}</span>
+            <span>{country}</span>
           </span>
         </div>
       </div>

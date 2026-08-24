@@ -248,14 +248,20 @@ def create_billing_router(db, get_current_user):
         stripe.api_key = stripe_key
 
         try:
-            price_amount = int((plan["price_yearly"] if input.interval == "year" else plan["price_monthly"]) * 100)
+            from country_engine import resolve_country, get_country_config
+            country_code = resolve_country(company.get("country"))
+            country_cfg = get_country_config(country_code)
+            currency_code = country_cfg["currency"]["stripe_currency"]
+            country_pricing = country_cfg["pricing"][target_plan_id]
+
+            price_amount = int(country_pricing["cents_yearly"] if input.interval == "year" else country_pricing["cents_monthly"])
             
             customer_id = (company.get("subscription") or {}).get("stripe_customer_id")
             if not customer_id:
                 customer = stripe.Customer.create(
                     email=user.get("email"),
                     name=company.get("name") or user.get("name"),
-                    metadata={"company_id": company_id, "user_id": user.get("id")},
+                    metadata={"company_id": company_id, "user_id": user.get("id"), "country": country_code},
                 )
                 customer_id = customer.id
                 await db.raw.companies.update_one(
@@ -269,7 +275,7 @@ def create_billing_router(db, get_current_user):
                 mode="subscription",
                 line_items=[{
                     "price_data": {
-                        "currency": "eur",
+                        "currency": currency_code,
                         "product_data": {
                             "name": f"DOMOS {plan['name']} ({'Anual' if input.interval == 'year' else 'Mensal'})",
                             "description": plan["tagline"],
@@ -283,7 +289,9 @@ def create_billing_router(db, get_current_user):
                     "company_id": company_id,
                     "plan_id": target_plan_id,
                     "interval": input.interval,
+                    "country": country_code,
                     "source_feature": input.source_feature or "",
+                },
                 },
                 success_url=success_url,
                 cancel_url=cancel_url,

@@ -5,18 +5,18 @@ import { toast } from 'sonner';
 import api from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useEntitlements } from '../contexts/EntitlementsContext';
+import { useCountry } from '../contexts/CountryContext';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
-
-const formatEuro = (v) => new Intl.NumberFormat('pt-PT', { style: 'currency', currency: 'EUR' }).format(v || 0);
 
 export default function PlanosPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { refreshEntitlements, trackEvent } = useEntitlements();
+  const { country, countryConfig, formatCurrency, currencySymbol } = useCountry();
   const [billingInterval, setBillingInterval] = useState('month'); // 'month' | 'year'
   const [plans, setPlans] = useState([]);
   const [subscriptionData, setSubscriptionData] = useState(null);
@@ -288,8 +288,11 @@ export default function PlanosPage() {
         {plans.map((plan) => {
           const isCurrent = currentPlanId === plan.id;
           const isPopular = plan.is_popular;
-          const price = billingInterval === 'year' ? plan.price_yearly / 12 : plan.price_monthly;
-          const totalYearly = plan.price_yearly;
+          const countryPricing = countryConfig?.pricing?.[plan.id];
+          const monthlyPrice = countryPricing ? countryPricing.monthly : plan.price_monthly;
+          const yearlyPrice = countryPricing ? countryPricing.yearly : plan.price_yearly;
+          const price = billingInterval === 'year' ? yearlyPrice / 12 : monthlyPrice;
+          const totalYearly = yearlyPrice;
           const currentRank = getPlanRank(currentPlanId);
           const targetRank = getPlanRank(plan.id);
           const isUpgrade = targetRank > currentRank;
@@ -327,13 +330,13 @@ export default function PlanosPage() {
                 <div className="my-6">
                   <div className="flex items-baseline gap-1">
                     <span className="text-4xl sm:text-5xl font-black text-white tracking-tight">
-                      {formatEuro(price)}
+                      {formatCurrency(price)}
                     </span>
                     <span className="text-xs text-zinc-400">/mês</span>
                   </div>
                   {billingInterval === 'year' && (
                     <p className="text-[11px] text-yellow-400/90 mt-1 font-mono">
-                      Faturado anualmente ({formatEuro(totalYearly)}/ano)
+                      Faturado anualmente ({formatCurrency(totalYearly)}/ano)
                     </p>
                   )}
                 </div>

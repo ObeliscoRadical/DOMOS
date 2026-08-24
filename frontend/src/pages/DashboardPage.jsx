@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import { BrandLogo } from '@/components/branding/BrandLogo';
 import { useBranding } from '../contexts/BrandingContext';
 import { useEntitlements } from '../contexts/EntitlementsContext';
+import { useCountry } from '../contexts/CountryContext';
 import { LockedFeatureCard } from '../components/monetization/LockedFeatureCard';
 import {
   Wallet, ArrowDownCircle, ArrowUpCircle, AlertTriangle, TrendingUp, TrendingDown,
@@ -16,8 +17,6 @@ import { toast } from 'sonner';
 import { TreasurySummaryStrip } from '../components/TreasuryInsightsPanel';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip } from 'recharts';
 
-const fmtEuro = (v) => new Intl.NumberFormat('pt-PT', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }).format(v || 0);
-const fmtEuroFull = (v) => new Intl.NumberFormat('pt-PT', { style: 'currency', currency: 'EUR' }).format(v || 0);
 const fmtDate = (iso) => {
   if (!iso) return '—';
   try { return new Date(iso).toLocaleDateString('pt-PT'); } catch { return iso; }
@@ -28,6 +27,9 @@ const monthName = (m) => ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Ju
 export default function DashboardPage() {
   const { branding } = useBranding();
   const { isStart, isPro, isComplete, planBadge, canAccess } = useEntitlements();
+  const { country, countryConfig, formatCurrency } = useCountry();
+  const fmtEuro = (v) => formatCurrency(v, { maximumFractionDigits: 0 });
+  const fmtEuroFull = (v) => formatCurrency(v);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [userName, setUserName] = useState('');
