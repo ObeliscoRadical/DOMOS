@@ -8,6 +8,9 @@ from typing import Optional, Dict, Any, List
 import logging
 import os
 import uuid
+from pathlib import Path
+from dotenv import load_dotenv
+load_dotenv(Path(__file__).parent / '.env')
 import stripe
 from fastapi import APIRouter, Depends, HTTPException, Request, Header
 from pydantic import BaseModel
