@@ -26,10 +26,14 @@ logger = logging.getLogger(__name__)
 billing_router = APIRouter(prefix="/api/billing", tags=["billing"])
 
 # Stripe API Key configuration
-STRIPE_SECRET_KEY = os.environ.get("STRIPE_SECRET_KEY", "")
-STRIPE_WEBHOOK_SECRET = os.environ.get("STRIPE_WEBHOOK_SECRET", "")
-if STRIPE_SECRET_KEY:
-    stripe.api_key = STRIPE_SECRET_KEY
+def get_stripe_key():
+    return os.environ.get("STRIPE_SECRET_KEY", "")
+
+def get_webhook_secret():
+    return os.environ.get("STRIPE_WEBHOOK_SECRET", "")
+
+if get_stripe_key():
+    stripe.api_key = get_stripe_key()
 
 # Plan Definitions for Billing UI & Checkout
 PLANS = {
@@ -211,8 +215,8 @@ def create_billing_router(db, get_current_user):
             source_feature=input.source_feature,
         )
 
-        # Se Stripe não estiver configurado (local / demo), aplica o upgrade imediato sem falhas
-        if not STRIPE_SECRET_KEY:
+        stripe_key = get_stripe_key()
+        if not stripe_key:
             logger.warning("Stripe key ausente. Aplicando upgrade simulado imediato para a empresa %s", company_id)
             period_end = (datetime.now(timezone.utc) + timedelta(days=365 if input.interval == "year" else 30)).isoformat()
             await db.raw.companies.update_one(
@@ -240,6 +244,8 @@ def create_billing_router(db, get_current_user):
                 "simulated": True,
                 "message": f"Plano {plan['name']} ativado com sucesso! As suas novas funcionalidades já estão disponíveis.",
             }
+
+        stripe.api_key = stripe_key
 
         try:
             price_amount = int((plan["price_yearly"] if input.interval == "year" else plan["price_monthly"]) * 100)
