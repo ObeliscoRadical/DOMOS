@@ -107,7 +107,7 @@ def create_billing_router(db, get_current_user):
         return {
             "plans": list(PLANS.values()),
             "currency": "EUR",
-            "stripe_configured": bool(STRIPE_SECRET_KEY),
+            "stripe_configured": bool(get_stripe_key()),
         }
 
     @billing_router.get("/subscription")
@@ -164,7 +164,7 @@ def create_billing_router(db, get_current_user):
                 "activities": {"current": activities_count, "limit": plan_meta["limits"]["max_activities"]},
                 "ai_invoices_this_month": {"current": ai_invoices_count, "limit": plan_meta["limits"]["max_ai_invoices_per_month"]},
             },
-            "stripe_configured": bool(STRIPE_SECRET_KEY),
+            "stripe_configured": bool(get_stripe_key()),
         }
 
     @billing_router.get("/entitlements")
@@ -357,10 +357,11 @@ def create_billing_router(db, get_current_user):
         payload = await request.body()
         event = None
 
-        if STRIPE_WEBHOOK_SECRET and stripe_signature:
+        stripe_webhook_secret = get_webhook_secret()
+        if stripe_webhook_secret and stripe_signature:
             try:
                 event = stripe.Webhook.construct_event(
-                    payload, stripe_signature, STRIPE_WEBHOOK_SECRET
+                    payload, stripe_signature, stripe_webhook_secret
                 )
             except Exception as e:
                 logger.error("Erro ao validar assinatura do webhook Stripe: %s", str(e))
@@ -468,7 +469,8 @@ def create_billing_router(db, get_current_user):
         origin = request.headers.get("origin") or "https://app-domos.up.railway.app"
         return_url = input.return_url or f"{origin}/planos"
 
-        if not STRIPE_SECRET_KEY or not customer_id:
+        stripe_key = get_stripe_key()
+        if not stripe_key or not customer_id:
             return {
                 "url": return_url,
                 "simulated": True,
@@ -476,6 +478,7 @@ def create_billing_router(db, get_current_user):
             }
 
         try:
+            stripe.api_key = stripe_key
             session = stripe.billing_portal.Session.create(
                 customer=customer_id,
                 return_url=return_url,
