@@ -248,15 +248,15 @@ export default function LoginPage() {
                 </div>
 
                 <div>
-                  <Label className="text-zinc-300 text-sm font-medium">Password</Label>
-                  <div className="relative">
+                  <Label className="text-zinc-300 text-sm font-medium">Palavra-passe</Label>
+                  <div className="relative mt-1.5">
                     <Input
                       data-testid="register-password-input"
                       type={showRegisterPass ? 'text' : 'password'}
                       value={registerForm.password}
                       onChange={(event) => setRegisterForm(prev => ({ ...prev, password: event.target.value }))}
-                      className="mt-1.5 bg-zinc-950 border-zinc-800 rounded-xl text-white placeholder:text-zinc-600 h-12 pr-12 brand-field"
-                      placeholder="mínimo 6 caracteres"
+                      className="bg-zinc-950 border-zinc-800 rounded-xl text-white placeholder:text-zinc-600 h-12 pr-10 brand-field"
+                      placeholder="Mínimo 6 caracteres"
                       required
                     />
                     <button
@@ -269,6 +269,63 @@ export default function LoginPage() {
                     </button>
                   </div>
                 </div>
+
+                <div className="space-y-3 pt-2">
+                  <div className="flex items-center justify-between">
+                    <Label className="text-zinc-300 text-sm font-medium">Qual é a atividade da sua empresa?</Label>
+                    <span className="text-[11px] text-zinc-400">Seleção múltipla</span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5" data-testid="onboarding-activities-grid">
+                    {[
+                      { id: 'eletricidade', label: 'Eletricidade', icon: '⚡' },
+                      { id: 'ited', label: 'ITED / Telecom', icon: '🌐' },
+                      { id: 'cctv', label: 'CCTV / Vídeo', icon: '📹' },
+                      { id: 'avac', label: 'AVAC / Clima', icon: '❄️' },
+                      { id: 'canalizacao', label: 'Canalização', icon: '💧' },
+                      { id: 'solar', label: 'Solar / Fotov.', icon: '☀️' },
+                      { id: 'manutencao', label: 'Manutenção', icon: '🔧' },
+                      { id: 'outra', label: 'Outra / Geral', icon: '📋' },
+                    ].map(act => {
+                      const isSelected = (registerForm.activities || []).includes(act.id);
+                      return (
+                        <button
+                          key={act.id}
+                          type="button"
+                          data-testid={`activity-btn-${act.id}`}
+                          onClick={() => {
+                            setRegisterForm(prev => {
+                              const current = prev.activities || [];
+                              const next = isSelected
+                                ? (current.length > 1 ? current.filter(x => x !== act.id) : current)
+                                : [...current, act.id];
+                              return { ...prev, activities: next };
+                            });
+                          }}
+                          className={`p-3 rounded-2xl border text-left transition-all flex flex-col justify-between gap-1.5 ${
+                            isSelected
+                              ? 'border-yellow-400 bg-yellow-400/10 text-white shadow-[0_0_15px_rgba(250,204,21,0.15)]'
+                              : 'border-zinc-800 bg-zinc-950/60 text-zinc-400 hover:border-zinc-700 hover:bg-zinc-900/60'
+                          }`}
+                        >
+                          <span className="text-xl">{act.icon}</span>
+                          <span className="text-xs font-bold leading-tight">{act.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[11px] text-zinc-500">
+                    O DOMOS vai personalizar automaticamente o seu vocabulário, orçamentos, materiais, checklists e contexto de IA para o seu setor.
+                  </p>
+                </div>
+
+                <Button
+                  data-testid="register-submit-button"
+                  type="submit"
+                  disabled={loading}
+                  className="w-full rounded-full font-semibold h-12 text-base transition-all duration-300 brand-primary-button mt-4"
+                >
+                  {loading ? 'A criar operação...' : 'Criar Conta e Escolher Plano'}
+                </Button>
 
                 <div data-testid="register-info-box" className="rounded-2xl p-4 text-sm text-zinc-300" style={{ border: '1px solid rgba(var(--brand-primary-rgb), 0.2)', background: 'rgba(var(--brand-primary-rgb), 0.06)' }}>
                   <p className="font-semibold" style={{ color: 'var(--brand-primary)' }}>O que acontece ao criar conta?</p>

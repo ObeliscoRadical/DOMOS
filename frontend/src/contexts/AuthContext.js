@@ -83,12 +83,13 @@ export function AuthProvider({ children }) {
     }
   }, []);
 
-  const register = useCallback(async ({ name, email, password, companyName }) => {
+  const register = useCallback(async ({ name, email, password, companyName, activities }) => {
     const { data } = await api.post('/auth/register', {
       name,
       email,
       password,
       company_name: companyName,
+      activities: activities || ['eletricidade'],
     });
     if (data.access_token || data.refresh_token) {
       tokenStore.set(data.access_token, data.refresh_token);

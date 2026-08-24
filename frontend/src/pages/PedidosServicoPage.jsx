@@ -7,11 +7,12 @@ import {
   User, UserCheck, ChevronRight, Loader2, AlertCircle, CheckCircle,
   Send, Trash2, Edit2, Camera, Image, X, MessageSquare, Calendar
 } from 'lucide-react';
+import { useIndustry } from '../contexts/IndustryContext';
 import { toast } from 'sonner';
 
 const API = process.env.REACT_APP_BACKEND_URL;
 
-const SERVICE_TYPES = [
+const DEFAULT_SERVICE_TYPES = [
   { value: 'instalacao', label: 'Instalação', color: 'bg-blue-500/20 text-blue-400' },
   { value: 'reparacao', label: 'Reparação', color: 'bg-orange-500/20 text-orange-400' },
   { value: 'manutencao', label: 'Manutenção', color: 'bg-green-500/20 text-green-400' },
@@ -25,15 +26,17 @@ const STATUS_MAP = {
   concluido: { label: 'Concluído', color: 'bg-green-500/20 text-green-400 border-green-500/30' },
 };
 
-function ServiceTypeBadge({ type }) {
-  const st = SERVICE_TYPES.find(s => s.value === type);
-  if (!st) return null;
-  return <span className={`px-2 py-0.5 text-xs font-bold ${st.color}`}>{st.label}</span>;
+function ServiceTypeBadge({ type, availableTypes = [] }) {
+  const allTypes = [...availableTypes, ...DEFAULT_SERVICE_TYPES];
+  const st = allTypes.find(s => s.value === type);
+  const label = st?.label || type;
+  const color = st?.color?.startsWith('bg-') ? st.color : 'bg-blue-500/20 text-blue-400';
+  return <span className={`px-2 py-0.5 text-xs font-bold rounded-lg ${color}`}>{label}</span>;
 }
 
 function StatusBadge({ status }) {
   const s = STATUS_MAP[status] || STATUS_MAP.pendente;
-  return <span className={`px-3 py-1 text-xs font-bold border ${s.color}`}>{s.label}</span>;
+  return <span className={`px-3 py-1 text-xs font-bold border rounded-lg ${s.color}`}>{s.label}</span>;
 }
 
 export default function PedidosServicoPage() {

@@ -383,6 +383,7 @@ async def resolve_company_context(raw_db, subject_doc: dict | None, preferred_co
         set_request_company_id(company_id)
     sub = (company or {}).get("subscription") or {}
     has_plan = bool(sub.get("plan") and sub.get("status") in ("active", "trialing")) or (company or {}).get("is_default", False)
+    activities = (company or {}).get("activities") or ["eletricidade"]
     return {
         "company_id": company_id or "",
         "company_name": (company or {}).get("name", ""),
@@ -390,6 +391,7 @@ async def resolve_company_context(raw_db, subject_doc: dict | None, preferred_co
         "company_status": (company or {}).get("status", "active"),
         "company_subscription": sub,
         "company_has_plan": has_plan,
+        "activities": activities,
         "primary_company_id": primary_company_id or company_id or "",
         "available_companies": available_companies,
     }

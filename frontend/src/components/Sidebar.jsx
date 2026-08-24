@@ -2,6 +2,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { LayoutDashboard, FileText, ClipboardList, HardHat, CalendarDays, LogOut, Package, Users, Timer, Settings, LayoutGrid, UserCog, BookOpen, Wallet, CalendarCheck2, CalendarCheck, Calculator, Coins, Receipt, FileCheck, LineChart, ExternalLink, PiggyBank, Repeat, FileBarChart, Truck, GitBranch, Target, BrainCircuit, Wrench, MessageSquare, Ruler, Zap, Clock, BarChart3, UserCircle, Building2, CreditCard, Crown } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useBranding } from '../contexts/BrandingContext';
+import { useIndustry } from '../contexts/IndustryContext';
 import { useUnreadAdminMessages } from '../hooks/useUnreadAdminMessages';
 import { CompanySwitcher } from './CompanySwitcher';
 import { BrandLogo } from './branding/BrandLogo';
@@ -11,8 +12,8 @@ const navItems = [
   { path: '/', label: 'Dashboard', icon: LayoutDashboard, mod: 'dashboard' },
   { path: '/orcamentos', label: 'Orçamentos', icon: FileText, mod: 'orcamentos' },
   { path: '/propostas', label: 'Propostas', icon: ClipboardList, mod: 'propostas' },
-  { path: '/legenda-quadro', label: 'Legenda de Quadro', icon: LayoutGrid, mod: 'propostas' },
-  { path: '/mascara-din', label: 'Máscara DIN', icon: Ruler, mod: 'propostas' },
+  { path: '/legenda-quadro', label: 'Legenda de Quadro', icon: LayoutGrid, mod: 'propostas', industry: 'eletricidade' },
+  { path: '/mascara-din', label: 'Máscara DIN', icon: Ruler, mod: 'propostas', industry: 'eletricidade' },
   { path: '/obras', label: 'Obras', icon: HardHat, mod: 'obras' },
   { path: '/caixa-obra', label: 'Caixa da Obra', icon: Wallet, mod: 'obras' },
   { path: '/agenda', label: 'Agenda', icon: CalendarDays, mod: 'agenda' },
@@ -74,6 +75,7 @@ export default function Sidebar() {
   const location = useLocation();
   const { user, logout } = useAuth();
   const { branding } = useBranding();
+  const { hasActivity, displayName, isMultiService, activities } = useIndustry();
   const unreadAdmin = useUnreadAdminMessages();
 
   return (
@@ -98,27 +100,37 @@ export default function Sidebar() {
           subtitle="Manager"
         />
         <CompanySwitcher className="mt-4" />
+
+        {/* Industry Profile Indicator */}
+        <div className="mt-3 flex items-center gap-1.5 flex-wrap" data-testid="sidebar-industry-badges">
+          <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-yellow-400/10 border border-yellow-400/30 text-yellow-400">
+            {isMultiService ? `⚡ Multi (${activities?.length || 1})` : `⚡ ${displayName}`}
+          </span>
+        </div>
       </div>
 
       <nav className="flex-1 p-4 space-y-1 overflow-y-auto">
-        {navItems.filter(it => canSee(user, it.mod)).map(item => {
-          const isActive = location.pathname === item.path;
-          return (
-            <Link
-              key={item.path}
-              to={item.path}
-              data-testid={`nav-${item.path.replace('/', '') || 'dashboard'}`}
-              className={`flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-300 ${
-                isActive
-                  ? 'brand-active-nav font-semibold'
-                  : 'text-zinc-400 hover:text-white hover:bg-zinc-800'
-              }`}
-            >
-              <item.icon size={20} />
-              <span className="text-sm font-medium">{item.label}</span>
-            </Link>
-          );
-        })}
+        {navItems
+          .filter(it => canSee(user, it.mod))
+          .filter(it => !it.industry || hasActivity(it.industry))
+          .map(item => {
+            const isActive = location.pathname === item.path;
+            return (
+              <Link
+                key={item.path}
+                to={item.path}
+                data-testid={`nav-${item.path.replace('/', '') || 'dashboard'}`}
+                className={`flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-300 ${
+                  isActive
+                    ? 'brand-active-nav font-semibold'
+                    : 'text-zinc-400 hover:text-white hover:bg-zinc-800'
+                }`}
+              >
+                <item.icon size={20} />
+                <span className="text-sm font-medium">{item.label}</span>
+              </Link>
+            );
+          })}
 
         {externalItems.map(item => (
           <a

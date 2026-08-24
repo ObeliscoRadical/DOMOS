@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import api from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useBranding } from '../contexts/BrandingContext';
+import { useIndustry } from '../contexts/IndustryContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -10,16 +11,19 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { BrandLogo } from '@/components/branding/BrandLogo';
 import { buildBrandingFromSettings } from '../lib/branding';
 import { toast } from 'sonner';
-import { Settings, Save, Building2, Percent, Shield, AlertTriangle, Brain, Trash2, Loader2, Wallet, Palette, Upload, RotateCcw } from 'lucide-react';
+import { Settings, Save, Building2, Percent, Shield, AlertTriangle, Brain, Trash2, Loader2, Wallet, Palette, Upload, RotateCcw, Briefcase, Zap, Check } from 'lucide-react';
 
 const formatPct = (v) => `${v}%`;
 
 export default function DefinicoesPage() {
   const { user } = useAuth();
   const { applyBrandingFromSettings } = useBranding();
+  const { activities, availableIndustries, updateActivities, refreshProfile } = useIndustry();
   const [settings, setSettings] = useState(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [selectedActivities, setSelectedActivities] = useState(['eletricidade']);
+  const [savingActivities, setSavingActivities] = useState(false);
 
   const fetchSettings = useCallback(async () => {
     try {
@@ -30,6 +34,12 @@ export default function DefinicoesPage() {
   }, []);
 
   useEffect(() => { fetchSettings(); }, [fetchSettings]);
+
+  useEffect(() => {
+    if (activities && activities.length > 0) {
+      setSelectedActivities(activities);
+    }
+  }, [activities]);
 
   const save = async () => {
     setSaving(true);
@@ -42,6 +52,30 @@ export default function DefinicoesPage() {
       toast.error('Erro ao guardar');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleToggleActivity = (actId) => {
+    setSelectedActivities(prev => {
+      const exists = prev.includes(actId);
+      if (exists) {
+        return prev.length > 1 ? prev.filter(x => x !== actId) : prev;
+      } else {
+        return [...prev, actId];
+      }
+    });
+  };
+
+  const handleSaveActivities = async () => {
+    setSavingActivities(true);
+    try {
+      await updateActivities(selectedActivities);
+      toast.success('Atividades profissionais atualizadas com sucesso!');
+      refreshProfile();
+    } catch {
+      toast.error('Erro ao atualizar atividades da empresa');
+    } finally {
+      setSavingActivities(false);
     }
   };
 
@@ -248,12 +282,15 @@ export default function DefinicoesPage() {
 
         <TabsContent value="empresa" className="mt-6">
           <Card className="bg-zinc-900 border-zinc-800 rounded-3xl">
-            <CardContent className="p-6 space-y-4">
-              <h3 className="text-lg font-bold text-white">Dados da Empresa</h3>
-              <div className="rounded-2xl border border-yellow-400/20 bg-yellow-400/5 px-4 py-3" data-testid="tenant-scope-note">
-                <p className="text-xs uppercase tracking-[0.2em] text-yellow-300">Escopo multiempresa</p>
-                <p className="mt-1 text-sm text-zinc-300">Estas definições aplicam-se apenas à empresa actual: <span className="font-semibold text-white">{user?.company_name || 'Empresa actual'}</span>.</p>
+            <CardContent className="p-6 space-y-6">
+              <div>
+                <h3 className="text-lg font-bold text-white">Dados da Empresa</h3>
+                <div className="rounded-2xl border border-yellow-400/20 bg-yellow-400/5 px-4 py-3 mt-3" data-testid="tenant-scope-note">
+                  <p className="text-xs uppercase tracking-[0.2em] text-yellow-300">Escopo multiempresa</p>
+                  <p className="mt-1 text-sm text-zinc-300">Estas definições aplicam-se apenas à empresa actual: <span className="font-semibold text-white">{user?.company_name || 'Empresa actual'}</span>.</p>
+                </div>
               </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {['name', 'subtitle', 'phone', 'email', 'website', 'address', 'nif'].map(field => (
                   <div key={field}>
@@ -261,6 +298,58 @@ export default function DefinicoesPage() {
                     <Input value={settings.company_info?.[field] || ''} onChange={e => updateCompany(field, e.target.value)} className="mt-1 bg-zinc-800 border-zinc-700 text-white rounded-xl" />
                   </div>
                 ))}
+              </div>
+
+              {/* Atividades Profissionais & Presets */}
+              <div className="pt-6 border-t border-zinc-800/80 space-y-4">
+                <div className="flex items-start justify-between gap-4 flex-wrap">
+                  <div>
+                    <h4 className="text-base font-bold text-white flex items-center gap-2">
+                      <Briefcase size={18} className="text-yellow-400" /> Atividades Profissionais (Industry Profile)
+                    </h4>
+                    <p className="text-xs text-zinc-400 mt-1 max-w-xl">
+                      Selecione um ou vários setores de atuação. O DOMOS adapta automaticamente terminologias, categorias de materiais, orçamentos, tipos de serviço e o raciocínio da IA.
+                    </p>
+                  </div>
+                  <Button
+                    data-testid="save-activities-btn"
+                    type="button"
+                    onClick={handleSaveActivities}
+                    disabled={savingActivities}
+                    className="bg-yellow-400 text-zinc-950 hover:bg-yellow-500 rounded-full font-semibold"
+                  >
+                    {savingActivities ? <Loader2 size={16} className="mr-2 animate-spin" /> : <Check size={16} className="mr-2" />}
+                    Guardar Atividades
+                  </Button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2" data-testid="settings-activities-grid">
+                  {availableIndustries.map(ind => {
+                    const isSelected = selectedActivities.includes(ind.id);
+                    return (
+                      <button
+                        key={ind.id}
+                        type="button"
+                        data-testid={`settings-activity-${ind.id}`}
+                        onClick={() => handleToggleActivity(ind.id)}
+                        className={`p-4 rounded-2xl border text-left transition-all flex flex-col justify-between gap-2.5 ${
+                          isSelected
+                            ? 'border-yellow-400 bg-yellow-400/10 text-white shadow-[0_0_15px_rgba(250,204,21,0.12)]'
+                            : 'border-zinc-800 bg-zinc-950/60 text-zinc-400 hover:border-zinc-700 hover:bg-zinc-900/60'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-black uppercase tracking-wider text-zinc-300">{ind.name}</span>
+                          <span className={`h-2.5 w-2.5 rounded-full ${isSelected ? 'bg-yellow-400 shadow-[0_0_8px_#facc15]' : 'bg-zinc-700'}`} />
+                        </div>
+                        <p className="text-[11px] text-zinc-400 leading-snug line-clamp-2">{ind.description}</p>
+                        <div className="pt-2 border-t border-white/5 flex items-center justify-between text-[10px] text-zinc-500">
+                          <span>{isSelected ? '✓ Ativo nesta conta' : 'Clique para ativar'}</span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </CardContent>
           </Card>

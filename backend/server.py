@@ -236,6 +236,7 @@ class RegisterTenantInput(BaseModel):
     email: str
     password: str
     company_name: str
+    activities: Optional[List[str]] = None
 
 
 class CompanyCreateInput(BaseModel):
@@ -246,6 +247,7 @@ class CompanyCreateInput(BaseModel):
     website: str = ""
     address: str = ""
     nif: str = ""
+    activities: Optional[List[str]] = None
 
 
 class CompanySelectInput(BaseModel):
@@ -384,6 +386,7 @@ async def register_tenant(input: RegisterTenantInput, request: Request, response
         raise HTTPException(status_code=400, detail="Este email já está registado")
 
     company_id = str(uuid.uuid4())
+    activities = input.activities or ["eletricidade"]
     company_payload = {
         "id": company_id,
         "name": company_name,
@@ -394,6 +397,7 @@ async def register_tenant(input: RegisterTenantInput, request: Request, response
         "website": "",
         "address": "",
         "nif": "",
+        "activities": activities,
         "status": "pending_plan",
         "subscription": {
             "plan": None,
@@ -408,6 +412,7 @@ async def register_tenant(input: RegisterTenantInput, request: Request, response
     await raw_db.system_settings.insert_one({
         **DEFAULT_SYSTEM_SETTINGS,
         "company_id": company_id,
+        "activities": activities,
         "company_info": {
             **DEFAULT_SYSTEM_SETTINGS.get("company_info", {}),
             "name": company_payload["name"],
@@ -2758,9 +2763,27 @@ async def update_proposal_settings(input: ProposalSettingsUpdate, user=Depends(g
 
 @api_router.get("/categories")
 async def get_categories(user=Depends(get_current_user)):
-    # Merge static catalog with custom items from materials_db
     import copy
-    result = copy.deepcopy(CATEGORIES_CATALOG)
+    from industry_profiles import resolve_industry_profile
+
+    company_id = user.get("company_id")
+    company = await raw_db.companies.find_one({"id": company_id}, {"_id": 0}) if company_id else None
+    activities = (company or {}).get("activities") or ["eletricidade"]
+    profile = resolve_industry_profile(activities)
+
+    # Base list: if eletricidade is active or profile has categories, use profile categories + static catalog
+    profile_cats = profile.get("categories", [])
+    if profile_cats:
+        result = copy.deepcopy(profile_cats)
+        # Also include any default catalog categories not in profile_cats
+        seen_cat_names = {c["name"].lower().strip() for c in result}
+        for c in CATEGORIES_CATALOG:
+            if c["name"].lower().strip() not in seen_cat_names:
+                result.append(copy.deepcopy(c))
+                seen_cat_names.add(c["name"].lower().strip())
+    else:
+        result = copy.deepcopy(CATEGORIES_CATALOG)
+
     cat_map = {c["name"]: c for c in result}
 
     # Get custom items from materials_db that are not in the static catalog
@@ -2770,14 +2793,13 @@ async def get_categories(user=Depends(get_current_user)):
         if not cat_name:
             continue
         if cat_name in cat_map:
-            # Add to existing category if not already there
             existing_names = {i["name"] for i in cat_map[cat_name]["items"]}
             if mat["description"] not in existing_names:
                 cat_map[cat_name]["items"].append({"name": mat["description"], "unit": mat.get("unit", "unidade")})
         else:
-            # Create new category
             new_cat = {"id": cat_name.lower().replace(" ", "_"), "name": cat_name, "items": [{"name": mat["description"], "unit": mat.get("unit", "unidade")}]}
             result.append(new_cat)
+            cat_map[cat_name] = new_cat
             cat_map[cat_name] = new_cat
 
     return result
@@ -2830,33 +2852,38 @@ async def price_lookup(input: PriceLookupRequest, user=Depends(get_current_user)
     if not llm_key:
         raise HTTPException(status_code=500, detail="Chave LLM nao configurada")
 
+    from industry_profiles import resolve_industry_profile
+    company_id = user.get("company_id")
+    company = await raw_db.companies.find_one({"id": company_id}, {"_id": 0}) if company_id else None
+    activities = (company or {}).get("activities") or ["eletricidade"]
+    profile = resolve_industry_profile(activities)
+    profile_names = profile.get("display_name", "Serviços Técnicos")
+    profile_ai_rules = profile.get("ai_rules", "")
+
     try:
         chat = LlmChat(
             api_key=llm_key,
             session_id=f"price-{uuid.uuid4()}",
             system_message=(
-                "Es um especialista em precos de material eletrico e telecomunicacoes em Portugal, "
-                "com experiencia em orcamentacao para empresas de eletricistas na zona de Lisboa. "
-                "O utilizador vai dar-te o nome de um item/material. "
+                f"És um especialista em orçamentação e preços de materiais e serviços em Portugal no setor de {profile_names}. "
+                f"Regras técnicas e contexto do setor:\n{profile_ai_rules}\n\n"
+                "O utilizador vai dar-te o nome de um item/material/serviço. "
                 "Deves responder APENAS com um objeto JSON valido com estes campos: "
                 '{"price": <preco medio de compra em EUR>, '
                 '"price_min": <preco minimo>, '
                 '"price_max": <preco maximo>, '
                 '"margin": <margem recomendada como decimal, ex: 0.65 para 65%>, '
                 '"install_cost": <custo estimado de instalacao/mao de obra por unidade em EUR>, '
-                '"unit": "metro/unidade/pack", '
-                '"source": "<breve descrição>"} '
-                "REGRAS PARA A MARGEM: "
-                "- A margem deve cobrir: mao de obra do eletricista (media 15-25 EUR/hora em Lisboa), "
-                "deslocacao (taxa media 35 EUR na Grande Lisboa), "
-                "desgaste de ferramentas, seguro, impostos da empresa, e lucro. "
-                "- Para itens simples (cabos, tomadas, interruptores): margem entre 0.80 e 1.20 (80-120%). "
-                "- Para itens complexos (quadros, wallbox, paineis solares): margem entre 0.40 e 0.70 (40-70%). "
-                "- Para ferramentas (sem instalacao): margem entre 0.15 e 0.30 (15-30%). "
-                "- install_cost e o valor aproximado da mao de obra para instalar 1 unidade desse item. "
-                "Baseia-te em precos de retalho em Portugal (Leroy Merlin, Voltimum, Material Eletrico Online, Jolar, etc). "
-                "Se nao conseguires estimar, devolve price: 0. "
-                "NAO incluas texto adicional, apenas o JSON."
+                '"unit": "metro/unidade/pack/hora/conjunto", '
+                '"source": "<breve descrição da referência em Portugal>"} '
+                "REGRAS PARA A MARGEM E INSTALAÇÃO: "
+                "- A margem deve cobrir mão de obra técnica especializada em Portugal (15-35 EUR/hora), deslocação, ferramentas e lucro. "
+                "- Para itens simples: margem entre 0.60 e 1.00 (60-100%). "
+                "- Para equipamentos principais (inversores, máquinas AC, bombas, NVRs, quadros): margem entre 0.35 e 0.65 (35-65%). "
+                "- install_cost é o valor aproximado da mão de obra para instalar/aplicar 1 unidade desse item. "
+                "Baseia-te no mercado e fornecedores de retalho/grossista em Portugal (Leroy Merlin, Sonepar, Rexel, Peixoto, Sanitana, etc). "
+                "Se não conseguires estimar, devolve price: 0. "
+                "NÃO incluas texto adicional, apenas o JSON."
             )
         ).with_model("openai", "gpt-5.2")
 
@@ -5389,6 +5416,10 @@ app.include_router(create_superadmin_router(db, get_current_user, raw_db))
 # IVA Automático Portugal (Autoliquidação + Reabilitação Urbana 6%)
 from pt_vat import create_pt_vat_router
 app.include_router(create_pt_vat_router(get_current_user))
+
+# Industry Profile Engine (Personalização Dinâmica por Setor)
+from industry_profiles import create_industry_profiles_router
+app.include_router(create_industry_profiles_router(db, get_current_user, raw_db))
 
 _default_origins = [
     *_build_cors_allow_list(),

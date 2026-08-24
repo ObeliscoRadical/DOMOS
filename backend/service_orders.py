@@ -496,6 +496,16 @@ def create_service_orders_router(db, get_current_user):
         order.pop("_id", None)
         return order
 
+    @router.get("/service-types")
+    async def get_service_types(user=Depends(_get_current_service_user)):
+        """Returns service types dynamically based on the company's active industry profile."""
+        from industry_profiles import resolve_industry_profile
+        company_id = user.get("company_id")
+        company = await db.raw.companies.find_one({"id": company_id}, {"_id": 0}) if company_id else None
+        activities = (company or {}).get("activities") or ["eletricidade"]
+        profile = resolve_industry_profile(activities)
+        return profile.get("service_types") or list(SERVICE_TYPES.values())
+
     @router.get("")
     async def list_orders(status: Optional[str] = None, user=Depends(_get_current_service_user)):
         query = {}
