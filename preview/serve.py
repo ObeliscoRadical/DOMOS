@@ -157,7 +157,7 @@ class StripCSP:
     def __init__(self, a): self.a = a
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or scope["path"].startswith(("/api", "/__preview__")):
+        if scope["type"] != "http" or scope["path"].startswith("/api"):
             return await self.a(scope, receive, send)
 
         async def snd(m):
