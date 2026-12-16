@@ -22,7 +22,7 @@ OWNER_EMAIL, OWNER_PASS = "owner@example.test", "preview-owner-pass-123"
 WHSEC = "whsec_preview_local_only"
 
 for k in list(os.environ):          # nunca herdar segredos reais do ambiente
-    if k.startswith("STRIPE_") or k in ("EMERGENT_LLM_KEY", "MONGO_URL", "ADMIN_EMAIL", "ADMIN_PASSWORD"):
+    if k.startswith(("STRIPE_", "VAPID_", "TELEGRAM_", "GOOGLE_")) or k in ("MANAGER_BOT_TOKEN", "PONTO_BOT_TOKEN", "EMERGENT_EMAIL_KEY", "EMERGENT_LLM_KEY", "MONGO_URL", "ADMIN_EMAIL", "ADMIN_PASSWORD"):
         os.environ.pop(k)
 os.environ.update({
     "MONGO_URL": "mongodb://localhost:27017", "DB_NAME": "domus_preview_local",
@@ -32,6 +32,10 @@ os.environ.update({
     "STRIPE_SECRET_KEY": "sk_test_preview_fake_never_sent", "STRIPE_WEBHOOK_SECRET": WHSEC,
     "STRIPE_PUBLISHABLE_KEY": "pk_test_preview_fake",
     "FRONTEND_URL": ORIGIN, "CORS_ORIGINS": ORIGIN, "EMERGENT_LLM_KEY": "preview-fake-key",
+    # canais de saída FALSOS: ativam o código de envio, mas tudo é capturado localmente (ver OUTBOX)
+    "MANAGER_BOT_TOKEN": "preview-fake-bot", "PONTO_BOT_TOKEN": "preview-fake-bot",
+    "TELEGRAM_ADMIN_CHAT_ID": "0", "EMERGENT_EMAIL_KEY": "preview-fake-email-key",
+    "VAPID_PRIVATE_KEY": "preview-fake", "VAPID_PUBLIC_KEY": "preview-fake-public",
 })
 
 import motor.motor_asyncio as _motor
@@ -40,6 +44,44 @@ _motor.AsyncIOMotorClient = AsyncMongoMockClient
 sys.path.insert(0, str(BACKEND))
 os.chdir(BACKEND)
 import server  # noqa: E402
+import telegram_scheduler  # noqa: E402
+
+
+async def _no_scheduler(*a, **k):
+    return None
+
+telegram_scheduler.run_telegram_scheduler = _no_scheduler
+
+# ── Saídas externas: NADA sai da máquina; tudo é capturado em OUTBOX ──────────
+import httpx  # noqa: E402
+OUTBOX = []
+_orig_request = httpx.AsyncClient.request
+
+
+def _is_local(url):
+    u = str(url)
+    return not u.startswith(("http://", "https://")) or u.startswith(ORIGIN) or "127.0.0.1" in u or "testserver" in u
+
+
+async def _guarded_request(self, method, url, *a, **k):
+    if _is_local(url) or str(self.base_url).startswith(ORIGIN):
+        return await _orig_request(self, method, url, *a, **k)
+    body = k.get("json") if "json" in k else (str(k.get("content") or k.get("data") or ""))[:300]
+    host = str(url).split("/")[2]
+    kind = "telegram" if "telegram" in host else "email" if "emergent" in host else "outro"
+    if len(OUTBOX) < 500:
+        OUTBOX.append({"canal": kind, "metodo": method, "host": host, "url": str(url).split("?")[0][:120], "corpo": body})
+    return httpx.Response(200, json={"ok": True, "result": []}, request=httpx.Request(method, str(url)))
+
+httpx.AsyncClient.request = _guarded_request
+
+
+def _fake_webpush(*a, **k):
+    OUTBOX.append({"canal": "push", "metodo": "WEBPUSH", "host": str(k.get("subscription_info", {}).get("endpoint", ""))[:60],
+                   "corpo": str(k.get("data"))[:300]})
+
+import pywebpush  # noqa: E402
+pywebpush.webpush = _fake_webpush
 
 # ── IA de teste ───────────────────────────────────────────────────────────────
 from emergentintegrations.llm import chat as llm_chat  # noqa: E402
@@ -78,8 +120,6 @@ stripe.checkout.Session.create = staticmethod(_fake_create)
 
 from fastapi import Request  # noqa: E402
 from fastapi.responses import HTMLResponse, JSONResponse  # noqa: E402
-import httpx  # noqa: E402
-
 app = server.app
 
 
@@ -128,6 +168,11 @@ async def preview_expire(company_id: str):
     return {"ok": True}
 
 
+@app.get("/__preview__/outbox")
+async def preview_outbox():
+    return OUTBOX
+
+
 @app.get("/__preview__/ai-calls")
 async def preview_ai_calls():
     return AI_CALLS
@@ -138,13 +183,32 @@ from fastapi.staticfiles import StaticFiles  # noqa: E402
 from starlette.exceptions import HTTPException as SHTTP  # noqa: E402
 
 
+import re  # noqa: E402
+from starlette.responses import HTMLResponse as _HTML  # noqa: E402
+
+# Sem scripts/fontes/imagens de terceiros na prévia (analytics, editor remoto, Google Fonts):
+STRICT_CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+              "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; media-src 'self' blob: data:; "
+              "frame-src 'self' blob:; worker-src 'self' blob:; object-src 'none'")
+
+
+def _clean_index(html: str) -> str:
+    html = re.sub(r'<script[^>]*src="https://[^"]*"[^>]*></script>', "", html)
+    html = re.sub(r"<script>(?:(?!</script>).)*posthog(?:(?!</script>).)*</script>", "", html, flags=re.S | re.I)
+    html = re.sub(r'<link[^>]*(?:fonts\.googleapis|fonts\.gstatic)[^>]*>', "", html)
+    return html
+
+
 class SPA(StaticFiles):
     async def get_response(self, path, scope):
         try:
-            return await super().get_response(path, scope)
+            resp = await super().get_response(path, scope)
+            if path in ("", ".", "index.html") and resp.status_code == 200:
+                return _HTML(_clean_index(Path(BUILD, "index.html").read_text()), headers={"Content-Security-Policy": STRICT_CSP})
+            return resp
         except SHTTP as e:
             if e.status_code == 404:
-                return await super().get_response("index.html", scope)
+                return _HTML(_clean_index(Path(BUILD, "index.html").read_text()), headers={"Content-Security-Policy": STRICT_CSP})
             raise
 
 if not BUILD.exists():
@@ -153,7 +217,7 @@ app.mount("/", SPA(directory=str(BUILD), html=True), name="spa")
 
 
 class StripCSP:
-    """A API envia um CSP restritivo; na prévia (mesma origem) retira-se só nas páginas, não em /api."""
+    """A API envia um CSP próprio de JSON; nas páginas da prévia (mesma origem) troca-se por um CSP estrito sem terceiros."""
     def __init__(self, a): self.a = a
 
     async def __call__(self, scope, receive, send):
@@ -162,7 +226,10 @@ class StripCSP:
 
         async def snd(m):
             if m["type"] == "http.response.start":
-                m["headers"] = [(k, v) for k, v in m["headers"] if k.lower() != b"content-security-policy"]
+                hs = [(k, v) for k, v in m["headers"] if k.lower() != b"content-security-policy"]
+                if any(k.lower() == b"content-type" and b"text/html" in v for k, v in hs):
+                    hs.append((b"content-security-policy", STRICT_CSP.encode()))   # páginas: CSP estrito, sem terceiros
+                m["headers"] = hs
             await send(m)
         await self.a(scope, receive, snd)
 

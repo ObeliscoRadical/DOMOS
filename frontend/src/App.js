@@ -1,3 +1,4 @@
+import React from "react";
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
 import { BrandingProvider } from "./contexts/BrandingContext";
@@ -88,6 +89,10 @@ const LoadingScreen = () => (
 );
 
 function Layout({ children }) {
+  // Em ecrãs pequenos (< lg) o menu lateral é uma gaveta aberta por um botão; em ecrãs grandes fica fixo.
+  const [navOpen, setNavOpen] = React.useState(false);
+  const { pathname } = useLocation();
+  React.useEffect(() => { setNavOpen(false); }, [pathname]);
   return (
     <div
       className="flex min-h-screen"
@@ -95,9 +100,20 @@ function Layout({ children }) {
         background: 'radial-gradient(circle at top right, rgba(var(--brand-primary-rgb), 0.08), transparent 24%), linear-gradient(180deg, var(--brand-surface-alt) 0%, #09090b 100%)',
       }}
     >
-      <Sidebar />
-      <main className="flex-1 ml-72 p-6 md:p-8 lg:p-10 relative">
-        <div className="absolute top-4 right-6 md:right-8 lg:right-10 z-40">
+      <button
+        type="button"
+        data-testid="mobile-menu-toggle"
+        aria-label={navOpen ? 'Fechar menu' : 'Abrir menu'}
+        aria-expanded={navOpen}
+        onClick={() => setNavOpen((v) => !v)}
+        className="fixed left-3 top-3 z-[60] flex h-11 w-11 items-center justify-center rounded-xl border border-zinc-700 bg-zinc-900/95 text-zinc-100 lg:hidden"
+      >
+        <span className="text-xl leading-none">{navOpen ? '✕' : '☰'}</span>
+      </button>
+      {navOpen && <div data-testid="mobile-menu-overlay" className="fixed inset-0 z-40 bg-black/60 lg:hidden" onClick={() => setNavOpen(false)} />}
+      <Sidebar open={navOpen} />
+      <main className="min-w-0 flex-1 ml-0 lg:ml-72 p-4 pt-16 md:p-8 md:pt-16 lg:p-10 lg:pt-10 relative">
+        <div className="absolute top-4 right-4 md:right-8 lg:right-10 z-40">
           <NotificationsBell />
         </div>
         {children}

@@ -738,6 +738,22 @@ async def public_sign_proposal(token: str, input: SignatureInput, request: Reque
             "status": "aceite",
         }}
     )
+    # Avisa os administradores DA EMPRESA da proposta (notificação no sistema; falha aqui nunca bloqueia a assinatura)
+    try:
+        cid = proposal.get("company_id")
+        if cid:
+            admins = await raw_db.users.find({"role": "admin", "$or": [{"company_id": cid}, {"company_access_ids": cid}]}).to_list(50)
+            for a in admins:
+                n = await create_notification(
+                    raw_db, user_id=str(a["_id"]), user_kind="user", type="proposta",
+                    title="Proposta assinada",
+                    message=f"{input.signed_by_name.strip()} assinou a proposta {proposal.get('client_name') or proposal.get('title') or ''}".strip(),
+                    link="/propostas", dedup_key=f"proposal_signed:{proposal.get('id')}",
+                )
+                if n:
+                    await raw_db.notifications.update_one({"id": n["id"]}, {"$set": {"company_id": cid}})
+    except Exception as e:  # pragma: no cover
+        logger.warning("Notificação de assinatura falhou: %s", e)
     return {"ok": True, "signed_at": now_iso}
 
 

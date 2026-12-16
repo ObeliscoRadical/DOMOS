@@ -73,7 +73,7 @@ function canSee(user, mod) {
   return perms[mod] === true;
 }
 
-export default function Sidebar() {
+export default function Sidebar({ open = false }) {
   const location = useLocation();
   const navigate = useNavigate();
   const { user, logout } = useAuth();
@@ -86,7 +86,7 @@ export default function Sidebar() {
   return (
     <aside
       data-testid="sidebar"
-      className="fixed left-0 top-0 h-screen w-72 flex flex-col z-50"
+      className={`fixed left-0 top-0 h-screen w-72 flex flex-col z-50 transition-transform duration-200 lg:translate-x-0 ${open ? 'translate-x-0' : '-translate-x-full'}`}
       style={{
         background: 'linear-gradient(180deg, var(--brand-surface) 0%, var(--brand-surface-alt) 100%)',
         borderRight: '1px solid rgba(var(--brand-primary-rgb), 0.12)',

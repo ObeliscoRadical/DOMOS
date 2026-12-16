@@ -40,7 +40,8 @@ export function CountryProvider({ children }) {
   }, []);
 
   useEffect(() => {
-    if (user) {
+    // O portal técnico usa token próprio: /country-engine/config é só de gestão (dava 401 e expulsava o técnico).
+    if (user && user.__kind !== 'tech') {
       fetchCountryConfig();
     } else {
       setLoading(false);

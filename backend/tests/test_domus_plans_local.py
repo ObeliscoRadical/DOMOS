@@ -780,3 +780,23 @@ def test_e2e_other_company_unaffected_by_payment(client, owner, stripe_on):
     assert post_hook(client, paid_event("cs_iso_pro", a["company_id"], "pro", 1490)).json().get("activated") == "pro"
     assert client.get("/api/billing/entitlements", headers=a["headers"]).json()["plan"] == "pro"
     assert client.get("/api/billing/entitlements", headers=b["headers"]).json()["plan"] == "start"
+
+
+def test_public_proposal_signature_notifies_company_admin_only(client, owner):
+    a, b = company_with(client, owner, "start"), company_with(client, owner, "start")
+    h = a["headers"]
+    bud = client.post("/api/budgets", json={"title": "Orç assina", "client_name": "Cliente Assina",
+                      "items": [{"category": "Cabos", "name": "Cabo", "unit": "m", "quantity": 5, "unit_cost": 2, "margin": 0.5}]}, headers=h).json()["id"]
+    assert client.post(f"/api/budgets/{bud}/generate-proposals", headers=h).status_code == 200
+    props = client.get("/api/proposals", headers=h).json()
+    props = props if isinstance(props, list) else props["proposals"]
+    token = client.post(f"/api/proposals/{props[0]['id']}/sign-link", headers=h).json()["token"]
+    sig = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+    r = client.post(f"/api/public/proposal/{token}/sign", json={"signature_data": sig, "signed_by_name": "Cliente Assina"})
+    assert r.status_code == 200
+    mine = client.get("/api/notifications", headers=h).json()["items"]
+    assert any(n["title"] == "Proposta assinada" for n in mine)
+    other = client.get("/api/notifications", headers=b["headers"]).json()["items"]
+    assert not any(n["title"] == "Proposta assinada" for n in other)            # outra empresa não vê
+    assert client.post(f"/api/public/proposal/{token}/sign", json={"signature_data": sig, "signed_by_name": "Outro Nome"}).status_code == 400
+    assert len([n for n in client.get("/api/notifications", headers=h).json()["items"] if n["title"] == "Proposta assinada"]) == 1
