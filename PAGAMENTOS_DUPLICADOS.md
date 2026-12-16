@@ -93,7 +93,7 @@ Prova positiva (únicas formas de libertar):
 2. Rejeição definitiva da criação (4xx de pedido inválido/autenticação/permissão/limite no primeiro envio; num *replay* só `InvalidRequest` 400/404/422).
 3. A tentativa nunca foi persistida (nada foi enviado ao Stripe).
 4. Webhook assinado `checkout.session.expired`.
-5. Resolução manual do Super Admin, com nota obrigatória (≥ 10 caracteres) e auditoria (`POST /api/superadmin/checkout-attempts/{attempt_id}/resolve`, `not_paid_confirmed` ou `adopt_session`).
+(A resolução manual do Super Admin **não** é prova e está desativada — ver abaixo.)
 
 Mudanças face a `06cb822`:
 - Os parâmetros do Stripe já **não** levam `expires_at`; o TTL local (1800–72000 s) é só um *gatilho* para consultar o Stripe, nunca uma prova.
@@ -101,6 +101,7 @@ Mudanças face a `06cb822`:
 - `mark()` nunca faz regredir `paid_pending` para «incerto» e o `session_id` conhecido nunca é apagado; cada consulta regista `last_check` e `checks` (auditoria em `checkout_audit`).
 - Nova via **«Verificar de novo»** (`POST /api/billing/verify-checkout`, só admin): reconcilia sem abrir cobrança; devolve `{results, pending, can_buy}`. Depois o utilizador usa «Retomar pagamento» ou «Comprar» (se libertado).
 - O erro de uma nova tentativa não apaga o conhecimento da anterior (caso «confirmação tardia + consulta falha após o prazo» → continua `payment_being_confirmed`, 409).
-- Super Admin: `GET /api/superadmin/checkout-attempts?company_id=` lista reservas abertas e auditoria.
+- Super Admin: `GET /api/superadmin/checkout-attempts?company_id=` lista reservas abertas e auditoria (só consulta).
+- **Resolução manual desativada (decisão defensiva):** `POST /api/superadmin/checkout-attempts/{id}/resolve` responde sempre `409 manual_resolution_disabled` (404 se não existir). O pedido fica em `checkout_audit` (`manual_resolution_refused`), mas reserva, tentativa, `session_id` e estado (incl. `paid_pending`) não mudam: uma nota não vale como estado terminal não pago comprovado pelo provedor. Também não se adota manualmente um `session_id` (não se validaria a correspondência à tentativa/empresa).
 
-Limite: se o fornecedor nunca puder ser consultado, a compra fica bloqueada até haver prova ou resolução manual auditada (preferível a cobrar duas vezes). Verificado apenas com o fornecedor falso; o comportamento do Stripe real não foi verificado.
+Limite: se o fornecedor nunca puder ser consultado, a compra fica bloqueada até o provedor responder e a reconciliação automática ou o webhook assinado darem prova (preferível a cobrar duas vezes). Verificado apenas com o fornecedor falso; o comportamento do Stripe real não foi verificado.

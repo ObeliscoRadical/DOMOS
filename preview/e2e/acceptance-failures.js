@@ -76,11 +76,15 @@ const sidOf = (url) => (url.match(/checkout\/([^/?#]+)/) || [])[1];
   const owner = (await A('POST', '/auth/login', { email: 'owner@example.test', password: 'preview-owner-pass-123' })).b;
   const open = (await A('GET', `/superadmin/checkout-attempts?company_id=${u.CID}`, null, owner.access_token)).b;
   ok('C-5xx', 'Super Admin vê a compra por esclarecer com as verificações em auditoria', open.count === 1 && open.open[0].audit.length >= 4, `audit=${open.open[0].audit.length}`);
-  const rs = await A('POST', `/superadmin/checkout-attempts/${open.open[0].attempt_id}/resolve`, { decision: 'not_paid_confirmed', note: 'Verificado no painel de teste: sem sessão nem pagamento.' }, owner.access_token);
-  ok('C-5xx', 'resolução manual auditada (nota obrigatória) liberta a reserva', rs.s === 200 && rs.b.released === true);
-  await reload(u.page); await u.page.click('[data-testid=request-start]'); await u.page.waitForURL(/__preview__\/checkout\//, { timeout: 15000 });
-  ok('C-5xx', 'só então a nova tentativa abre 1 sessão (identidade nova)', (await sessions(u.CID)).length === 1);
-  await payUI(u.page, 'current-start');
+  const aid = open.open[0].attempt_id, note = 'Verificado no painel de teste: sem sessão nem pagamento.';
+  const rs = await A('POST', `/superadmin/checkout-attempts/${aid}/resolve`, { decision: 'not_paid_confirmed', note }, owner.access_token);
+  const ra = await A('POST', `/superadmin/checkout-attempts/${aid}/resolve`, { decision: 'adopt_session', note, session_id: 'cs_test_inventada' }, owner.access_token);
+  ok('C-5xx', 'resolução manual DESATIVADA: uma nota não liberta nem adota sessões (409 manual_resolution_disabled)', rs.s === 409 && ra.s === 409 && rs.b.detail.code === 'manual_resolution_disabled');
+  const open2 = (await A('GET', `/superadmin/checkout-attempts?company_id=${u.CID}`, null, owner.access_token)).b;
+  ok('C-5xx', 'a reserva e a tentativa ficam intactas; o pedido fica em auditoria', open2.count === 1 && open2.open[0].attempt_id === aid && !open2.open[0].session_id && open2.open[0].audit.some((x) => x.action === 'manual_resolution_refused'));
+  await reload(u.page);
+  rr = await A('POST', '/billing/create-checkout-session', { plan_id: 'start' }, u.T);
+  ok('C-5xx', 'continua sem «Comprar» e sem 2.ª sessão', await vis(u.page, 'recheck-start') && !(await vis(u.page, 'request-start')) && (await sessions(u.CID)).length === 0 && rr.s === 409);
 
   // ── D. Rejeição definitiva: nada criado, nova tentativa limpa ───────────────────────────────
   u = await newUser();

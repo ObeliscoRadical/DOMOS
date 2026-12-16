@@ -1157,20 +1157,41 @@ def test_indeterminate_errors_never_open_a_second_session_until_positive_proof(c
     # conflito de idempotência (409/IdempotencyError) também é indeterminado
     c2, h2, r2 = _unresolved_start(client, stripe_on, "idem409", "idem_conflict")
     assert r2.status_code == 409 and _lock_of(c2) is not None
-    # prova positiva por resolução manual auditada (Super Admin confirma no painel do Stripe)
+    # resolução manual DESATIVADA: uma nota não é prova do provedor; fica auditada e nada muda
     att_id = att0["attempt_id"]
-    assert client.post(f"/api/superadmin/checkout-attempts/{att_id}/resolve", json={"decision": "not_paid_confirmed", "note": "Verificado no painel: sem sessão nem pagamento."}, headers=h).status_code == 403
-    assert client.post(f"/api/superadmin/checkout-attempts/{att_id}/resolve", json={"decision": "not_paid_confirmed", "note": "curta"}, headers=owner).status_code == 400
+    note = "Verificado no painel do Stripe: sem sessão nem pagamento."
+    assert client.post(f"/api/superadmin/checkout-attempts/{att_id}/resolve", json={"decision": "not_paid_confirmed", "note": note}, headers=h).status_code == 403
+    before = _lock_of(c)
+    for body in ({"decision": "not_paid_confirmed", "note": note}, {"decision": "adopt_session", "note": note, "session_id": "cs_test_inventada"}):
+        rr = client.post(f"/api/superadmin/checkout-attempts/{att_id}/resolve", json=body, headers=owner)
+        assert rr.status_code == 409 and rr.json()["detail"]["code"] == "manual_resolution_disabled"
+    after = _lock_of(c)
+    assert after is not None and after["attempt_id"] == att_id and after.get("session_id") == before.get("session_id")
+    assert _attempt_of(att_id)["status"] != "resolved_not_paid_manual" and _attempt_of(att_id).get("session_id") == before.get("session_id")
+    assert client.post("/api/superadmin/checkout-attempts/inexistente/resolve", json={"decision": "not_paid_confirmed", "note": note}, headers=owner).status_code == 404
+    assert _checkout(client, h, "start").status_code == 409 and len(FAKE_STRIPE["sessions"]) == 0
     lst = client.get(f"/api/superadmin/checkout-attempts?company_id={c['company_id']}", headers=owner).json()
-    assert lst["count"] == 1 and len(lst["open"][0]["audit"]) >= 5
-    assert client.post(f"/api/superadmin/checkout-attempts/{att_id}/resolve", json={"decision": "not_paid_confirmed", "note": "Verificado no painel do Stripe: sem sessão nem pagamento."}, headers=owner).json() == {"released": True}
+    assert lst["count"] == 1 and any(a["action"] == "manual_resolution_refused" for a in lst["open"][0]["audit"])
     audit = _db(lambda d: d.checkout_audit.find({"attempt_id": att_id}).to_list(100))
-    assert any(a["action"] == "manual_resolution" and a["actor"] == "owner@example.test" for a in audit)
-    ok_ = _checkout(client, h, "start")
-    assert ok_.status_code == 200 and ok_.json()["resumed"] is False
-    assert _attempt_of(att_id)["status"] == "resolved_not_paid_manual"
-    new_att = _attempt_of(_lock_of(c)["attempt_id"])
-    assert new_att["attempt_id"] != att_id and new_att["idempotency_key"] != att0["idempotency_key"]   # identidade nova
+    assert not any(a["action"] == "manual_resolution" for a in audit)
+    assert len(FAKE_STRIPE["sessions"]) == 0 and _lock_of(c)["attempt_id"] == att_id   # continua tudo igual: só o provedor pode desbloquear
+
+
+def test_manual_resolution_never_releases_a_payment_being_confirmed(client, owner, stripe_on):
+    c, h, r = _unresolved_start(client, stripe_on, "manpend", "lost_response")
+    att_id = _lock_of(c)["attempt_id"]
+    sid = _checkout(client, h, "start").json()["session_id"]          # reconcilia: encontra a MESMA sessão (aberta)
+    FAKE_STRIPE["status"][sid] = "complete"                           # paga no Stripe; o webhook ainda não chegou
+    _age_attempt(c, 2)
+    assert _checkout(client, h, "start").status_code == 409           # aprende que está paga → paid_pending
+    assert _lock_of(c)["state"] == "paid_pending"
+    for body in ({"decision": "not_paid_confirmed", "note": "Nota longa mas sem prova do provedor."}, {"decision": "adopt_session", "note": "Nota longa mas sem prova do provedor.", "session_id": "cs_test_outra"}):
+        rr = client.post(f"/api/superadmin/checkout-attempts/{att_id}/resolve", json=body, headers=owner)
+        assert rr.status_code == 409
+    lk = _lock_of(c)
+    assert lk["state"] == "paid_pending" and lk["session_id"] == sid
+    assert _checkout(client, h, "start").json()["detail"]["code"] == "payment_being_confirmed"
+    assert len(FAKE_STRIPE["sessions"]) == 1
 
 
 def test_reconcile_by_provider_lookup_when_replay_cannot_help_and_idempotency_window_expired(client, owner, stripe_on):

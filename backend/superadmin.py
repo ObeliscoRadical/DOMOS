@@ -229,30 +229,20 @@ def create_superadmin_router(db, get_current_user, raw_db):
     @superadmin_router.post("/checkout-attempts/{attempt_id}/resolve")
     async def resolve_checkout_attempt(attempt_id: str, input: CheckoutResolveInput, user=Depends(require_superadmin)):
         """
-        Resolução MANUAL e auditada de uma compra que o sistema não consegue provar sozinho. O Super Admin
-        confirma no painel do Stripe que NÃO houve (nem pode haver) pagamento → liberta; ou indica a sessão real.
-        Nada é ativado aqui: a ativação continua a vir só do pagamento confirmado (webhook).
+        Resolução manual DESATIVADA nesta versão (decisão defensiva): uma nota de auditoria não é prova do provedor.
+        O pedido fica registado em auditoria, mas a reserva e a tentativa ficam exatamente como estavam; a única
+        forma de libertar é a prova positiva obtida do provedor pela reconciliação automática («Verificar de novo»,
+        webhook `checkout.session.expired`, fecho confirmado). Nada é ativado nem libertado aqui.
         """
         import checkout_guard as guard
-        if len((input.note or "").strip()) < 10:
-            raise HTTPException(status_code=400, detail="Indique na nota o que verificou no painel do Stripe (mín. 10 caracteres)")
         lock = await raw_db.checkout_locks.find_one({"attempt_id": attempt_id})
         if not lock:
             raise HTTPException(status_code=404, detail="Não há compra em aberto com esse identificador")
-        actor = user.get("email")
-        if input.decision == "not_paid_confirmed":
-            await guard.audit(raw_db, lock, "manual_resolution", "not_paid_confirmed", actor, note=input.note.strip()[:500])
-            await guard.release(raw_db, lock["company_id"], lock["plan"], lock.get("session_id"), "resolved_not_paid_manual", attempt_id, actor)
-            return {"released": True}
-        if input.decision == "adopt_session":
-            sid = (input.session_id or "").strip()
-            if not sid:
-                raise HTTPException(status_code=400, detail="session_id em falta")
-            await raw_db.checkout_attempts.update_one({"attempt_id": attempt_id}, {"$set": {"session_id": sid}})
-            await raw_db.checkout_locks.update_one({"_id": lock["_id"]}, {"$set": {"session_id": sid, "state": "uncertain"}})
-            await guard.audit(raw_db, {**lock, "session_id": sid}, "manual_resolution", "adopt_session", actor, note=input.note.strip()[:500])
-            return {"adopted": sid, "next": "o utilizador/Super Admin pode usar «Verificar de novo» para obter o estado no Stripe"}
-        raise HTTPException(status_code=400, detail="decision inválida (not_paid_confirmed | adopt_session)")
+        await guard.audit(raw_db, lock, "manual_resolution_refused", input.decision, user.get("email"), note=(input.note or "").strip()[:500])
+        raise HTTPException(status_code=409, detail={
+            "code": "manual_resolution_disabled",
+            "message": "A resolução manual está desativada: só o estado comprovado pelo provedor liberta a reserva. Use «Verificar de novo» (reconciliação automática).",
+        })
 
     @superadmin_router.put("/companies/{company_id}/status")
     async def set_company_status(company_id: str, input: CompanyStatusInput, user=Depends(require_superadmin)):
