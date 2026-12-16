@@ -196,7 +196,7 @@ def create_superadmin_router(db, get_current_user, raw_db):
     @superadmin_router.put("/companies/{company_id}/plan")
     async def activate_company_plan(company_id: str, input: PlanOverrideInput, user=Depends(require_superadmin)):
         """
-        ÚNICO caminho de ativação de planos (administrativo, sem Stripe e sem cobrança).
+        Ativação ADMINISTRATIVA de planos (manual, sem cobrança). O pagamento Stripe usa a mesma lógica.
 
           • start    → ativa o Domus Start (pagamento único, sem expiração). Idempotente.
           • pro / complete → período de 30 dias (ou ``days`` entre 1 e 31), renovação MANUAL: repetir a
@@ -204,52 +204,11 @@ def create_superadmin_router(db, get_current_user, raw_db):
             um período novo (Pro e Complete são alternativas ao Start, não se acumulam).
             Exige o Start já ativado.
         """
-        from entitlements import (PLAN_ALIASES, PLAN_START, PLAN_PRO, PLAN_COMPLETE, PERIOD_DAYS,
-                                  MAX_ACTIVATION_DAYS, resolve_effective_plan)
+        from plan_activation import apply_plan_activation
+        sub = await apply_plan_activation(raw_db, company_id, input.plan, input.days, user.get("email"), "superadmin")
         key = (input.plan or "").lower().strip()
-        if key not in (PLAN_START, PLAN_PRO, PLAN_COMPLETE):
-            raise HTTPException(status_code=400, detail="Plano inválido. Use: start, pro ou complete")
-        company = await raw_db.companies.find_one({"id": company_id})
-        if not company:
-            raise HTTPException(status_code=404, detail="Empresa não encontrada")
-
-        now = datetime.now(timezone.utc)
-        sub = dict(company.get("subscription") or {})
-        eff = resolve_effective_plan(sub, now)
-
-        if key == PLAN_START:
-            if not eff["activated"]:
-                sub.update({"plan": PLAN_START, "status": "active", "current_period_end": None,
-                            "start_activated_at": now.isoformat()})
-            # já ativado (incl. Pro/Complete em vigor): nada a alterar
-        else:
-            if not eff["activated"]:
-                raise HTTPException(status_code=400, detail="Ative primeiro o Domus Start desta empresa (pagamento único).")
-            days = input.days if input.days is not None else PERIOD_DAYS
-            if days < 1 or days > MAX_ACTIVATION_DAYS:
-                raise HTTPException(status_code=400, detail=f"Duração inválida (1 a {MAX_ACTIVATION_DAYS} dias)")
-            base = now
-            if eff["stored_plan"] == key and not eff["expired"] and eff["period_end"]:
-                base = max(now, datetime.fromisoformat(eff["period_end"]))
-            sub.update({"plan": key, "status": "active",
-                        "current_period_end": (base + timedelta(days=days)).isoformat()})
-
-        sub.update({
-            "interval": "30d" if key != PLAN_START else "one_time",
-            "auto_renew": False,
-            "activated_by": user.get("email"),
-            "updated_at": now.isoformat(),
-            "activation_requested_at": None,
-            "activation_requested_plan": None,
-        })
-        await raw_db.companies.update_one({"id": company_id}, {"$set": {"subscription": sub, "status": "active"}})
-        await raw_db.plan_activations.insert_one({
-            "company_id": company_id, "plan": key, "days": input.days,
-            "by": user.get("email"), "at": now.isoformat(),
-            "period_end": sub.get("current_period_end"),
-        })
         logger.info("SuperAdmin %s ativou plano %s para a empresa %s", user.get("email"), key, company_id)
-        return {"success": True, "subscription": sub, "message": f"Plano {key.upper()} ativado (sem cobrança, renovação manual)"}
+        return {"success": True, "subscription": sub, "message": f"Plano {key.upper()} ativado (manual, sem cobrança)"}
 
     @superadmin_router.put("/companies/{company_id}/status")
     async def set_company_status(company_id: str, input: CompanyStatusInput, user=Depends(require_superadmin)):

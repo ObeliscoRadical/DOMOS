@@ -26,15 +26,14 @@ Fonte única da verdade: `backend/entitlements.py`. Autorização no servidor: `
 | `POST /api/proposal-import/extract` | importacao_propostas_ia |
 | `POST /api/materials/import-invoice/extract` | importacao_faturas_stock_ia |
 
-## Ativação (sem Stripe, sem cobrança)
-Único caminho: `PUT /api/superadmin/companies/{id}/plan` com `{"plan": "start"|"pro"|"complete", "days": 1..31}` por um Super Admin **persistido** (`users.is_superadmin: true`).
-- Start primeiro (pagamento único); Pro/Complete exigem Start ativado.
-- Repetir o mesmo plano ainda válido prolonga a partir do fim atual (renovação manual); mudar de plano começa um período novo.
-- A expiração é avaliada no momento de cada pedido (`resolve_effective_plan`): sem data de fim ou com data passada, nunca há acesso pago.
-- Os utilizadores só podem `POST /api/billing/request-activation` (regista um pedido; não cobra nem contacta ninguém).
-- Stripe: `create-checkout-session` devolve 503, `webhook` devolve 410, o portal é simulado. Nenhuma chamada ao Stripe.
+## Ativação
+Duas vias, ambas com a mesma lógica (`backend/plan_activation.py`): Start primeiro (pagamento único); Pro/Complete exigem Start ativado; repetir o mesmo plano válido prolonga a partir do fim atual; mudar de plano começa um período novo; expiração avaliada a cada pedido (`resolve_effective_plan`).
+1. **Stripe (automática):** `POST /api/billing/create-checkout-session {plan_id}` (só admin da empresa; preço sempre do servidor) → Checkout de pagamento único → `POST /api/billing/webhook` (assinatura obrigatória; `checkout.session.completed`/`async_payment_succeeded`, `payment_status=paid`, valor e moeda iguais aos do servidor; idempotente por sessão em `stripe_payments`; casos estranhos ficam `needs_review`, sem ativar). Precisa de `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` e `FRONTEND_URL`; sem eles o checkout devolve 503 e o webhook 503.
+2. **Manual:** `PUT /api/superadmin/companies/{id}/plan` com `{"plan", "days": 1..31}` por um Super Admin **persistido** (`users.is_superadmin: true`).
+- Sem Stripe, os utilizadores só podem `POST /api/billing/request-activation` (regista um pedido; não cobra nem contacta ninguém).
+- Nenhuma subscrição recorrente: cada renovação é um novo pagamento.
 
-## Testes locais (sem rede, sem Stripe, sem IA real)
+## Testes locais (sem rede, Stripe simulado com assinatura real, sem IA real)
 ```bash
 cd backend
 pip install mongomock-motor pytest httpx   # além do requirements.txt

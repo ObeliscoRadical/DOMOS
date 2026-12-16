@@ -48,11 +48,13 @@ export default function PlanosPage() {
   const [subData, setSubData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(null);
+  const [payOn, setPayOn] = useState(false);
 
   const fetchData = useCallback(async () => {
     try {
       const [plansRes, subRes] = await Promise.all([api.get('/billing/plans'), api.get('/billing/subscription')]);
       setPlans(plansRes.data?.plans || []);
+      setPayOn(Boolean(plansRes.data?.online_payments_enabled));
       setSubData(subRes.data);
       trackEvent('plan_viewed', subRes.data?.subscription?.plan, null);
     } catch {
@@ -64,6 +66,22 @@ export default function PlanosPage() {
 
   useEffect(() => { fetchData(); }, [fetchData]);
 
+  // Regresso do Stripe: o webhook pode demorar alguns segundos a ativar o plano.
+  const checkout = searchParams.get('checkout');
+  useEffect(() => {
+    if (checkout === 'cancel') { toast.info('Pagamento cancelado. Nada foi cobrado.'); return undefined; }
+    if (checkout !== 'success') return undefined;
+    toast.success('Pagamento recebido. A ativar o seu plano…');
+    let tries = 0;
+    const t = setInterval(async () => {
+      tries += 1;
+      await fetchData();
+      await refreshEntitlements?.();
+      if (tries >= 10) clearInterval(t);
+    }, 3000);
+    return () => clearInterval(t);
+  }, [checkout]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const sub = subData?.subscription || {};
   const activated = Boolean(sub.activated);
   const currentPlan = activated ? sub.plan : null;       // plano efetivo (Start após expirar)
@@ -74,6 +92,10 @@ export default function PlanosPage() {
   const requestActivation = async (planId) => {
     setBusy(planId);
     try {
+      if (payOn) {
+        const { data: co } = await api.post('/billing/create-checkout-session', { plan_id: planId });
+        if (co?.url) { window.location.assign(co.url); return; }
+      }
       const { data } = await api.post('/billing/request-activation', { plan_id: planId });
       toast.success(data?.message || 'Pedido registado.');
       await fetchData();
@@ -117,7 +139,7 @@ export default function PlanosPage() {
             <ShieldCheck size={16} /> Plano atual · termina a {fmtDate(sub.current_period_end)}
           </div>
           <Button data-testid={`renew-${plan.id}`} variant="outline" disabled={busy === plan.id} onClick={() => requestActivation(plan.id)} className="w-full rounded-xl border-zinc-700 text-zinc-200">
-            {busy === plan.id ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Pedir renovação (manual)'}
+            {busy === plan.id ? <Loader2 className="h-4 w-4 animate-spin" /> : (payOn ? 'Renovar por 30 dias' : 'Pedir renovação (manual)')}
           </Button>
         </div>
       );
@@ -136,7 +158,7 @@ export default function PlanosPage() {
         </div>
       );
     }
-    const alreadyAsked = requestedPlan === plan.id;
+    const alreadyAsked = !payOn && requestedPlan === plan.id;
     return (
       <Button
         data-testid={`request-${plan.id}`}
@@ -144,7 +166,7 @@ export default function PlanosPage() {
         onClick={() => requestActivation(plan.id)}
         className={`w-full h-12 rounded-xl font-black text-sm ${plan.is_popular ? 'bg-yellow-400 text-zinc-950 hover:bg-yellow-500' : 'bg-zinc-800 text-white hover:bg-zinc-700'}`}
       >
-        {busy === plan.id ? <Loader2 className="h-4 w-4 animate-spin" /> : alreadyAsked ? 'Pedido registado' : expired && plan.id === sub.stored_plan ? 'Pedir renovação' : 'Pedir ativação'}
+        {busy === plan.id ? <Loader2 className="h-4 w-4 animate-spin" /> : alreadyAsked ? 'Pedido registado' : expired && plan.id === sub.stored_plan ? (payOn ? 'Renovar' : 'Pedir renovação') : (payOn ? 'Comprar' : 'Pedir ativação')}
       </Button>
     );
   };
@@ -271,7 +293,7 @@ export default function PlanosPage() {
       <div className="mx-auto max-w-3xl space-y-2 text-center text-xs text-zinc-500" data-testid="plans-footnotes">
         <p>O Pro e o Complete são alternativas adicionais ao Start: não se acumulam entre si. Pode escolher um deles por período de 30 dias.</p>
         <p>Ao fim dos 30 dias, mantém o acesso Start e todos os seus dados. A renovação é sempre manual.</p>
-        <p>Nesta versão não há pagamentos online: o pedido regista o seu interesse e a ativação é feita pela equipa Domus.</p>
+        <p>{payOn ? 'O pagamento é feito em segurança no Stripe e o plano é ativado automaticamente. Não há renovação automática.' : 'Nesta versão não há pagamentos online: o pedido regista o seu interesse e a ativação é feita pela equipa Domus.'}</p>
         {activated && currentPlan !== 'start' && !expired && (
           <p>
             <button data-testid="back-to-start" onClick={backToStart} disabled={busy === 'downgrade'} className="underline hover:text-zinc-300">

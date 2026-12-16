@@ -3,7 +3,7 @@
 #   - domus-previa-api  : FastAPI (Docker, pasta backend/)
 #   - domus-previa-web  : site estático React (pasta frontend/)
 # Base de dados: a Render não tem MongoDB gerido. Usar um cluster MongoDB Atlas M0 (grátis) NOVO,
-# só para a prévia (ver PREVIA.md). Nada aqui referencia produção, Stripe ou chaves reais.
+# só para a prévia (ver PREVIA.md). Nada aqui referencia produção nem chaves reais.
 # Os valores marcados `sync: false` são pedidos no painel da Render ao aplicar o Blueprint:
 # nunca são guardados neste ficheiro.
 services:
@@ -35,8 +35,14 @@ services:
         sync: false
       - key: BOOTSTRAP_ADMIN_PASSWORD
         sync: false                    # >= 12 caracteres, não trivial (o arranque falha se for fraca)
+      # Stripe (opcional): na prévia usar SÓ chaves de TESTE (sk_test_...). Sem elas, o checkout fica desligado
+      # e a ativação continua manual pelo Super Admin. Webhook: <api>/api/billing/webhook com os eventos
+      # checkout.session.completed e checkout.session.async_payment_succeeded.
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
       # IA: deixar vazio na prévia. Sem chave, os módulos de IA falham sem gastar nada.
-      # NÃO definir STRIPE_*: a ativação de planos é administrativa.
 
   - type: web
     name: domus-previa-web

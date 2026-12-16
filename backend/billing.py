@@ -4,15 +4,19 @@ Planos & Subscrição — Domus (2026).
 Modelo: Start 15,90 € (uma única vez) · Pro 14,90 € / 30 dias · Complete 29,90 € / 30 dias.
 Renovação MANUAL: não há renovação automática nem cobrança recorrente.
 
-Nesta versão NÃO há contacto com o Stripe nem qualquer cobrança: a ativação de um plano é feita
-exclusivamente por um Super Administrador persistido (``PUT /api/superadmin/companies/{id}/plan``).
-Os utilizadores apenas consultam o plano e podem registar um pedido de ativação (sem contactar
-ninguém e sem custos).
+Pagamento com Stripe (Checkout, modo "payment", sem subscrições): cada compra/renovação é um
+pagamento único que o webhook ASSINADO confirma. Só então o servidor ativa o plano (Start: sem
+expiração; Pro/Complete: +30 dias). Os preços vêm sempre do servidor, nunca do cliente.
+Sem STRIPE_SECRET_KEY o checkout fica indisponível (503) e a ativação manual pelo Super Admin continua.
 """
 from datetime import datetime, timezone
 from typing import Optional, Dict, Any
+import json
 import logging
+import os
 import uuid
+
+import stripe
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Header
 from pydantic import BaseModel
@@ -30,6 +34,22 @@ from entitlements import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def stripe_key() -> str:
+    return os.environ.get("STRIPE_SECRET_KEY", "")
+
+
+def webhook_secret() -> str:
+    return os.environ.get("STRIPE_WEBHOOK_SECRET", "")
+
+
+def payments_enabled() -> bool:
+    return bool(stripe_key() and webhook_secret())
+
+
+def expected_amount_cents(plan_id: str) -> int:
+    return int(round(PLANS_METADATA[plan_id]["price"] * 100))
 
 billing_router = APIRouter(prefix="/api/billing", tags=["billing"])
 
@@ -52,6 +72,10 @@ class TrackEventInput(BaseModel):
     target_plan: Optional[str] = None
     source_feature: Optional[str] = None
     metadata: Optional[Dict[str, Any]] = None
+
+
+class CheckoutInput(BaseModel):
+    plan_id: str
 
 
 class ActivationRequestInput(BaseModel):
@@ -101,8 +125,8 @@ def create_billing_router(db, get_current_user):
             "plans": public_plans(),
             "currency": "EUR",
             "renewal": "manual",
-            "online_payments_enabled": False,
-            "activation": "administrative",
+            "online_payments_enabled": payments_enabled(),
+            "activation": "stripe" if payments_enabled() else "administrative",
         }
 
     @billing_router.get("/subscription")
@@ -126,7 +150,7 @@ def create_billing_router(db, get_current_user):
             "plan": next(p for p in public_plans() if p["id"] == ent["plan"]),
             "plans": public_plans(),
             "entitlements": ent,
-            "online_payments_enabled": False,
+            "online_payments_enabled": payments_enabled(),
         }
 
     @billing_router.get("/entitlements")
@@ -159,12 +183,45 @@ def create_billing_router(db, get_current_user):
                 "message": "Pedido registado. A ativação é feita pela equipa Domus; não foi efetuada qualquer cobrança."}
 
     @billing_router.post("/create-checkout-session")
-    async def create_checkout_session(user=Depends(get_current_user)):
-        """Pagamentos online desativados nesta versão (sem Stripe)."""
-        raise HTTPException(
-            status_code=503,
-            detail="Os pagamentos online não estão ativos. A ativação do plano é feita pela equipa Domus.",
-        )
+    async def create_checkout_session(input: CheckoutInput, user=Depends(get_current_user)):
+        """Cria um Checkout Stripe de pagamento único para Start, Pro ou Complete (30 dias)."""
+        if user.get("role") != "admin":
+            raise HTTPException(status_code=403, detail="Apenas o administrador da empresa pode comprar um plano")
+        if not payments_enabled():
+            raise HTTPException(status_code=503, detail="Os pagamentos online não estão disponíveis neste momento.")
+        plan_id = normalize_plan_name(input.plan_id)
+        if plan_id not in (PLAN_START, PLAN_PRO, PLAN_COMPLETE):
+            raise HTTPException(status_code=400, detail="Plano inválido")
+        company = await _company_for(user)
+        eff = resolve_effective_plan(company.get("subscription"))
+        if plan_id == PLAN_START and eff["activated"]:
+            raise HTTPException(status_code=400, detail="O Domus Start já está ativo (pagamento único).")
+        if plan_id != PLAN_START and not eff["activated"]:
+            raise HTTPException(status_code=400, detail="Ative primeiro o Domus Start (pagamento único).")
+        meta = PLANS_METADATA[plan_id]
+        base = (os.environ.get("FRONTEND_URL") or "").split(",")[0].strip().rstrip("/")
+        if not base.startswith("http"):
+            raise HTTPException(status_code=503, detail="FRONTEND_URL não está configurado no servidor.")
+        label = meta["name"] + ("" if plan_id == PLAN_START else " · 30 dias")
+        try:
+            session = stripe.checkout.Session.create(
+                api_key=stripe_key(),
+                mode="payment",
+                client_reference_id=company["id"],
+                customer_email=user.get("email"),
+                line_items=[{"quantity": 1, "price_data": {
+                    "currency": "eur", "unit_amount": expected_amount_cents(plan_id),
+                    "product_data": {"name": label}}}],
+                metadata={"company_id": company["id"], "plan": plan_id},
+                payment_intent_data={"metadata": {"company_id": company["id"], "plan": plan_id}},
+                success_url=f"{base}/planos?checkout=success",
+                cancel_url=f"{base}/planos?checkout=cancel",
+            )
+        except Exception as e:  # erro do Stripe: não expor detalhes
+            logger.error("Stripe checkout falhou: %s", type(e).__name__)
+            raise HTTPException(status_code=502, detail="Não foi possível iniciar o pagamento. Tente novamente.")
+        await _log_event(company["id"], user, "checkout_started", plan_id, None, {"session": session["id"]})
+        return {"url": session["url"], "session_id": session["id"]}
 
     @billing_router.post("/downgrade")
     async def request_downgrade(input: DowngradeInput, user=Depends(get_current_user)):
@@ -194,10 +251,56 @@ def create_billing_router(db, get_current_user):
     @billing_router.post("/webhook")
     async def payment_webhook(request: Request, stripe_signature: Optional[str] = Header(None, alias="stripe-signature")):
         """
-        Mantido apenas por compatibilidade de URL. NÃO altera planos (a ativação é administrativa).
-        Nunca aceita payloads não assinados.
+        Webhook Stripe. Exige SEMPRE assinatura válida (nunca aceita payloads não assinados).
+        Ativa o plano só em pagamento confirmado, com valor e moeda iguais aos do servidor, e uma
+        única vez por sessão (idempotente).
         """
-        raise HTTPException(status_code=410, detail="Webhook de pagamentos desativado: a ativação é administrativa.")
+        if not webhook_secret():
+            raise HTTPException(status_code=503, detail="Webhook não configurado")
+        payload = await request.body()
+        if not stripe_signature:
+            raise HTTPException(status_code=400, detail="Assinatura em falta")
+        try:
+            stripe.Webhook.construct_event(payload, stripe_signature, webhook_secret())  # verifica a assinatura
+            event = json.loads(payload)  # o corpo já está autenticado: usar dicts simples
+        except Exception:
+            raise HTTPException(status_code=400, detail="Assinatura inválida")
+
+        etype = event["type"]
+        if etype not in ("checkout.session.completed", "checkout.session.async_payment_succeeded"):
+            return {"received": True, "ignored": etype}
+        obj = event["data"]["object"]
+        if obj.get("payment_status") != "paid":
+            return {"received": True, "ignored": "not_paid"}
+        session_id = obj.get("id")
+        md = obj.get("metadata") or {}
+        company_id, plan_id = md.get("company_id"), normalize_plan_name(md.get("plan") or "")
+        if not session_id or not company_id or plan_id not in (PLAN_START, PLAN_PRO, PLAN_COMPLETE):
+            logger.error("Webhook Stripe sem metadados válidos (sessão %s)", session_id)
+            return {"received": True, "ignored": "bad_metadata"}
+        record = {"session_id": session_id, "company_id": company_id, "plan": plan_id,
+                  "amount_total": obj.get("amount_total"), "currency": obj.get("currency"),
+                  "at": datetime.now(timezone.utc).isoformat()}
+        # idempotência: o índice único em session_id impede dupla ativação em reenvios
+        await db.raw.stripe_payments.create_index("session_id", unique=True)
+        try:
+            await db.raw.stripe_payments.insert_one({**record, "status": "processing"})
+        except Exception:
+            return {"received": True, "duplicate": True}
+        if obj.get("amount_total") != expected_amount_cents(plan_id) or (obj.get("currency") or "").lower() != "eur":
+            await db.raw.stripe_payments.update_one({"session_id": session_id}, {"$set": {"status": "needs_review", "reason": "amount_mismatch"}})
+            logger.error("Webhook Stripe: valor/moeda inesperados (sessão %s) — requer revisão", session_id)
+            return {"received": True, "needs_review": True}
+        from plan_activation import apply_plan_activation
+        try:
+            await apply_plan_activation(db.raw, company_id, plan_id, None, "stripe", "stripe",
+                                        {"stripe_session": session_id})
+        except HTTPException as e:
+            await db.raw.stripe_payments.update_one({"session_id": session_id}, {"$set": {"status": "needs_review", "reason": str(e.detail)}})
+            logger.error("Webhook Stripe: pago mas não ativado (%s) — requer revisão", e.detail)
+            return {"received": True, "needs_review": True}
+        await db.raw.stripe_payments.update_one({"session_id": session_id}, {"$set": {"status": "activated"}})
+        return {"received": True, "activated": plan_id}
 
     @billing_router.post("/create-portal-session")
     async def create_portal_session(request: Request, user=Depends(get_current_user)):

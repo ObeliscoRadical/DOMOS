@@ -23,6 +23,12 @@ dados reais. Configuração exata: [`render.yaml`](render.yaml) (Blueprint com 2
 3. Verificar `GET <api>/api/health` → `{"status":"ok"}`. O plano free adormece após inatividade: o primeiro pedido demora ~1 min.
 4. `autoDeployTrigger` está `off`: nenhum push faz deploy; só deploy manual.
 
+## Stripe (pagamento e ativação automática)
+- Checkout de pagamento único (sem subscrições): Start 15,90 €, Pro 14,90 € e Complete 29,90 € (30 dias, renovação manual). Os preços vêm do servidor.
+- O plano só é ativado pelo webhook **assinado** (`/api/billing/webhook`, eventos `checkout.session.completed` e `checkout.session.async_payment_succeeded`), uma vez por sessão, e só se valor e moeda baterem certo. Pagamentos que não batam ficam em `stripe_payments` com `needs_review` (nada é ativado).
+- Na prévia: criar no Stripe em **modo de teste** um endpoint de webhook para o URL da API e pôr `STRIPE_SECRET_KEY` (`sk_test_`) e `STRIPE_WEBHOOK_SECRET` no painel da Render. Cartão de teste `4242 4242 4242 4242`. Chaves reais (`sk_live_`) só na produção, depois de aprovação.
+- Sem as duas variáveis o botão volta a «Pedir ativação» e a ativação manual continua a funcionar.
+
 ## Verificação rápida (só dados fictícios)
 1. Entrar com `BOOTSTRAP_ADMIN_EMAIL` → vai para `/superadmin`.
 2. Registar uma conta fictícia → fica em `/planos`; o Dashboard carrega (sem ecrã em branco).
@@ -41,5 +47,5 @@ dados reais. Configuração exata: [`render.yaml`](render.yaml) (Blueprint com 2
 - O CORS do código inclui ainda `https://app-domos.up.railway.app` (pré-existente); não dá acesso a dados, mas pode ser removido na `main`.
 
 ## Antes de dar o link a um cliente
-- Palavra-passe do Super Admin forte, Atlas só de teste, sem Stripe, sem dados reais, acesso restrito.
+- Palavra-passe do Super Admin forte, Atlas só de teste, Stripe só em modo de teste, sem dados reais, acesso restrito.
 - Produção/`main`: só depois de aprovação explícita do Diego.

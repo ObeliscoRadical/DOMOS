@@ -353,12 +353,12 @@ def test_activation_rules(client, owner):
 
 
 # ── Sem Stripe / sem escalada pelo cliente ────────────────────────────────────
-def test_no_stripe_path_and_no_self_upgrade(client, owner):
+def test_without_stripe_keys_and_no_self_upgrade(client, owner):
     c = company_with(client, owner, "start")
     h = c["headers"]
     assert client.post("/api/billing/create-checkout-session", json={"plan_id": "complete"}, headers=h).status_code == 503
     assert client.post("/api/billing/webhook", json={"type": "checkout.session.completed", "data": {"object": {
-        "metadata": {"company_id": c["company_id"], "plan_id": "complete"}}}}).status_code == 410
+        "metadata": {"company_id": c["company_id"], "plan": "complete"}}}}).status_code == 503   # sem segredo: nada passa
     for target in ("pro", "complete"):
         assert client.post("/api/billing/downgrade", json={"target_plan": target}, headers=h).status_code == 403
     assert client.put(f"/api/superadmin/companies/{c['company_id']}/plan", json={"plan": "complete"}, headers=h).status_code == 403
@@ -539,3 +539,104 @@ def test_email_named_admin_cannot_reach_superadmin_endpoints(client, owner):
         h = {"Authorization": f"Bearer {tok}"} if tok else {}
         assert client.get("/api/superadmin/metrics", headers=h).status_code == 403
         client.cookies.clear()
+
+
+# ── Stripe: checkout + webhook assinado ───────────────────────────────────────
+import hashlib, hmac, json, time  # noqa: E402
+import stripe  # noqa: E402
+
+WHSEC = "whsec_test_local_secret"
+
+
+@pytest.fixture
+def stripe_on(monkeypatch):
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_fake_never_used")
+    monkeypatch.setenv("STRIPE_WEBHOOK_SECRET", WHSEC)
+    monkeypatch.setenv("FRONTEND_URL", "https://previa.example.test")
+    created = []
+
+    def fake_create(**kw):
+        created.append(kw)
+        return {"id": f"cs_test_{len(created)}", "url": f"https://checkout.stripe.test/{len(created)}"}
+
+    monkeypatch.setattr(stripe.checkout.Session, "create", staticmethod(fake_create))
+    return created
+
+
+def signed(event, secret=WHSEC):
+    payload = json.dumps(event).encode()
+    t = int(time.time())
+    sig = hmac.new(secret.encode(), f"{t}.".encode() + payload, hashlib.sha256).hexdigest()
+    return payload, {"stripe-signature": f"t={t},v1={sig}", "content-type": "application/json"}
+
+
+def paid_event(sid, company_id, plan, amount, status="paid", currency="eur"):
+    return {"id": "evt_" + sid, "object": "event", "type": "checkout.session.completed",
+            "data": {"object": {"id": sid, "object": "checkout.session", "payment_status": status,
+                                "amount_total": amount, "currency": currency,
+                                "metadata": {"company_id": company_id, "plan": plan}}}}
+
+
+def post_hook(client, event, secret=WHSEC):
+    payload, headers = signed(event, secret)
+    return client.post("/api/billing/webhook", content=payload, headers=headers)
+
+
+def test_stripe_checkout_uses_server_prices_and_admin_only(client, owner, stripe_on):
+    c = register(client, "stripe1")
+    h = c["headers"]
+    assert client.get("/api/billing/plans").json()["online_payments_enabled"] is True
+    assert client.post("/api/billing/create-checkout-session", json={"plan_id": "pro"}, headers=h).status_code == 400  # exige Start
+    r = client.post("/api/billing/create-checkout-session", json={"plan_id": "start", "amount": 1}, headers=h)
+    assert r.status_code == 200 and r.json()["url"].startswith("https://checkout.stripe.test/")
+    kw = stripe_on[-1]
+    assert kw["mode"] == "payment" and kw["metadata"] == {"company_id": c["company_id"], "plan": "start"}
+    assert kw["line_items"][0]["price_data"]["unit_amount"] == 1590 and kw["line_items"][0]["price_data"]["currency"] == "eur"
+    assert client.post("/api/billing/create-checkout-session", json={"plan_id": "enterprise"}, headers=h).status_code == 400
+
+
+def test_stripe_webhook_full_flow_start_pro_complete_and_renewal(client, owner, stripe_on):
+    c = register(client, "stripe2")
+    h, cid = c["headers"], c["company_id"]
+    assert post_hook(client, paid_event("cs_a", cid, "start", 1590)).json().get("activated") == "start"
+    ent = client.get("/api/billing/entitlements", headers=h).json()
+    assert ent["plan"] == "start" and ent["activated"] and ent["ai_modules_allowed"] == []
+    assert post_hook(client, paid_event("cs_b", cid, "pro", 1490)).json().get("activated") == "pro"
+    ent = client.get("/api/billing/entitlements", headers=h).json()
+    assert ent["plan"] == "pro" and len(ent["ai_modules_allowed"]) == 4 and 29 <= ent["days_left"] <= 30
+    end1 = ent["period_end"]
+    assert post_hook(client, paid_event("cs_c", cid, "pro", 1490)).json().get("activated") == "pro"   # renovação prolonga
+    assert client.get("/api/billing/entitlements", headers=h).json()["period_end"] > end1
+    assert post_hook(client, paid_event("cs_d", cid, "complete", 2990)).json().get("activated") == "complete"
+    assert len(client.get("/api/billing/entitlements", headers=h).json()["ai_modules_allowed"]) == 8
+    assert LLMSpy.calls == 0
+
+
+def test_stripe_webhook_rejects_bad_signature_and_unsigned(client, owner, stripe_on):
+    c = register(client, "stripe3")
+    ev = paid_event("cs_x", c["company_id"], "start", 1590)
+    assert post_hook(client, ev, secret="whsec_errado").status_code == 400
+    assert client.post("/api/billing/webhook", json=ev).status_code == 400            # sem assinatura
+    payload, headers = signed(ev)
+    assert client.post("/api/billing/webhook", content=payload + b" ", headers=headers).status_code == 400  # adulterado
+    assert client.get("/api/billing/entitlements", headers=c["headers"]).json()["activated"] is False
+
+
+def test_stripe_webhook_idempotent_and_validates_amount_and_payment(client, owner, stripe_on):
+    c = register(client, "stripe4")
+    cid, h = c["company_id"], c["headers"]
+    assert post_hook(client, paid_event("cs_1", cid, "start", 1590)).json().get("activated") == "start"
+    assert post_hook(client, paid_event("cs_2", cid, "pro", 1490)).json().get("activated") == "pro"
+    end = client.get("/api/billing/entitlements", headers=h).json()["period_end"]
+    assert post_hook(client, paid_event("cs_2", cid, "pro", 1490)).json().get("duplicate") is True   # reenvio
+    assert client.get("/api/billing/entitlements", headers=h).json()["period_end"] == end
+    assert post_hook(client, paid_event("cs_3", cid, "complete", 100)).json().get("needs_review") is True  # valor errado
+    assert post_hook(client, paid_event("cs_4", cid, "complete", 2990, currency="usd")).json().get("needs_review") is True
+    assert post_hook(client, paid_event("cs_5", cid, "complete", 2990, status="unpaid")).json().get("ignored") == "not_paid"
+    assert client.get("/api/billing/entitlements", headers=h).json()["plan"] == "pro"
+    # Pro pago sem Start ativo: não ativa, fica para revisão
+    c2 = register(client, "stripe5")
+    assert post_hook(client, paid_event("cs_6", c2["company_id"], "pro", 1490)).json().get("needs_review") is True
+    assert client.get("/api/billing/entitlements", headers=c2["headers"]).json()["activated"] is False
+    # empresa inexistente
+    assert post_hook(client, paid_event("cs_7", "nao-existe", "start", 1590)).json().get("needs_review") is True
