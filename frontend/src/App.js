@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
 import { BrandingProvider } from "./contexts/BrandingContext";
 import { IndustryProvider } from "./contexts/IndustryContext";
@@ -6,6 +6,7 @@ import { CountryProvider } from "./contexts/CountryContext";
 import { EntitlementsProvider } from "./contexts/EntitlementsContext";
 import { UpsellModal } from "./components/monetization/UpsellModal";
 import { Toaster } from "sonner";
+import ErrorBoundary from "./components/ErrorBoundary";
 import Sidebar from "./components/Sidebar";
 import NotificationsBell from "./components/NotificationsBell";
 import LoginPage from "./pages/LoginPage";
@@ -187,6 +188,11 @@ function CatchAllRoute() {
   return <Navigate to="/" replace />;
 }
 
+function RouteBoundary({ children }) {
+  const { pathname } = useLocation();
+  return <ErrorBoundary resetKey={pathname}>{children}</ErrorBoundary>;
+}
+
 function App() {
   return (
     <AuthProvider>
@@ -197,6 +203,7 @@ function App() {
               <Toaster richColors position="top-right" />
               <BrowserRouter>
                 <UpsellModal />
+                <RouteBoundary>
                 <Routes>
                 <Route path="/login" element={<LoginPage />} />
                 <Route path="/privacidade" element={<PrivacidadePage />} />
@@ -256,6 +263,7 @@ function App() {
                 <Route path="/tech/perfil" element={<TechProtectedRoute><TechPerfilPage /></TechProtectedRoute>} />
                 <Route path="*" element={<CatchAllRoute />} />
               </Routes>
+                </RouteBoundary>
             </BrowserRouter>
           </EntitlementsProvider>
         </CountryProvider>
