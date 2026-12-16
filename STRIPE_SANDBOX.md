@@ -20,7 +20,7 @@ stripe listen --forward-to http://127.0.0.1:8001/api/billing/webhook   # mostra 
 ```bash
 # Terminal B — Domus local (pede as chaves sem eco; recusa sk_live_/rk_live_)
 git clone --branch claude/vibrant-davinci-dt8hof https://github.com/ObeliscoRadical/DOMOS.git domos-sandbox
-cd domos-sandbox && git checkout c639491e && bash preview/run-sandbox.sh   # se esta cópia incluir o commit desta página, use a ponta da branch
+cd domos-sandbox && git checkout e082c62 && bash preview/run-sandbox.sh   # e082c62 já inclui o modo sandbox; commits seguintes só mexem em documentação
 ```
 ```bash
 # Terminal C — passo a passo guiado (abre o navegador; cartão de teste 4242 4242 4242 4242)
