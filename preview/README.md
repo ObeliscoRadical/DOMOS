@@ -10,6 +10,8 @@ git clone --branch claude/vibrant-davinci-dt8hof https://github.com/ObeliscoRadi
 cd domos-previa
 git checkout <SHA indicado na entrega>
 bash preview/run.sh        # instala (venv + npm ci), compila o front-end e arranca em :8001
+# 2.ª vez na mesma pasta: reutiliza venv, node_modules e build (carimbos por hash) e arranca em segundos.
+# FORCE_INSTALL=1 reinstala dependências · REBUILD=1 recompila o front · PORT=8002 muda a porta
 ```
 Requisitos: Python 3.11+, Node 20+ (testado com 22), npm. Usar uma pasta NOVA, sem tocar em cópias antigas.
 
@@ -23,5 +25,13 @@ cd preview/e2e && npm i -g playwright   # ou usar o que já tiveres; depois: npx
 BASE=http://127.0.0.1:8001 node functional.js                       # 83 verificações ponta a ponta
 BASE=http://127.0.0.1:8001 node coverage.js                         # 83: telemóvel, salários, técnico, assinatura, PDFs, notificações, terceiros
 BASE=http://127.0.0.1:8001 PLAN=start node regression-dashboard.js   # regressão do Dashboard em branco
+BASE=http://127.0.0.1:8001 node acceptance-plans.js                 # 78: Start → Pro → expira → Complete → expira, Pro/Complete bloqueados antes do Start
+BASE=http://127.0.0.1:8001 node acceptance-payments.js              # 32: cobrança duplicada (retomar, simultâneo, cancelar, expirar, incerto)
 ```
 `regression-dashboard.js` falha contra o build de produção `6dc9cb9` (RangeError) e passa no candidato.
+
+## Simulações só da prévia (Stripe falso)
+- `POST /__preview__/checkout/<sid>/age` — faz a reserva da compra caducar já (simula passar os 30 min).
+- `POST /__preview__/stripe-fail?retrieve=true` (também `expire`, `create`) — o Stripe falso deixa de responder: estado **incerto**.
+- `POST /__preview__/checkout/<sid>/pay?force=1` — marca como paga uma sessão já fechada (pagamento que chega tarde).
+- `GET /__preview__/checkouts` — sessões criadas (plano, valor, empresa, estado) para provar quantas foram abertas.
