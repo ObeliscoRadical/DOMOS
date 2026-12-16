@@ -653,3 +653,130 @@ def test_checkout_stays_off_with_key_but_without_webhook_secret(client, owner, m
     ev = paid_event("cs_off", c["company_id"], "start", 1590)
     assert client.post("/api/billing/webhook", json=ev).status_code == 503       # nunca aceita payload sem segredo
     assert client.get("/api/billing/entitlements", headers=c["headers"]).json()["activated"] is False
+
+
+# ── E2E SIMULADO do checkout (Stripe falso, assinatura do webhook REAL) ───────
+# O que é real: o nosso servidor, a lógica de ativação, a verificação de assinatura do webhook.
+# O que é simulado: a criação da sessão no Stripe e o pagamento (não há rede nem conta Stripe).
+def _count(coll, flt):
+    import asyncio
+    loop = asyncio.get_event_loop_policy().new_event_loop()
+    try:
+        return loop.run_until_complete(getattr(server.raw_db, coll).count_documents(flt))
+    finally:
+        loop.close()
+
+
+def _ai_status(client, h):
+    """módulo → True se o pedido NÃO foi bloqueado pelo cadeado (403 com X-Domus-Locked-Module)."""
+    out = {}
+    for m, call in AI_CALLS.items():
+        r = call(client, h)
+        out[m] = not (r.status_code == 403 and r.headers.get("X-Domus-Locked-Module") == m)
+    return out
+
+
+def _days_left(client, h):
+    from datetime import datetime as _dt
+    end = client.get("/api/billing/entitlements", headers=h).json()["period_end"]
+    return (_dt.fromisoformat(end) - _dt.now(timezone.utc)).total_seconds() / 86400
+
+
+def test_e2e_checkout_to_unlock_start_pro_complete_expiry_and_redelivery(client, owner, stripe_on):
+    c = register(client, "e2e")
+    h, cid = c["headers"], c["company_id"]
+    sessions = {}
+
+    def buy(plan):
+        r = client.post("/api/billing/create-checkout-session", json={"plan_id": plan}, headers=h)
+        assert r.status_code == 200, r.text
+        kw = stripe_on[-1]
+        # compra ÚNICA em EUR, nunca subscrição/recorrente
+        assert kw["mode"] == "payment" and "subscription_data" not in kw
+        item = kw["line_items"][0]
+        assert item["quantity"] == 1 and item["price_data"]["currency"] == "eur"
+        assert "recurring" not in item["price_data"]
+        assert kw["success_url"].startswith("https://previa.example.test/planos?checkout=success")
+        sid = r.json()["session_id"]
+        sessions[sid] = kw
+        return sid, item["price_data"]["unit_amount"] * item["quantity"]
+
+    def stripe_pays(sid, etype="checkout.session.completed"):
+        kw = sessions[sid]
+        amount = kw["line_items"][0]["price_data"]["unit_amount"]
+        ev = paid_event(sid, kw["metadata"]["company_id"], kw["metadata"]["plan"], amount)
+        ev["type"] = etype
+        ev["id"] = f"evt_{sid}_{etype}"
+        return post_hook(client, ev)
+
+    # 0) sem compra: nada desbloqueado; Pro/Complete não se compram sem Start
+    assert not any(_ai_status(client, h).values())
+    for p in ("pro", "complete"):
+        assert client.post("/api/billing/create-checkout-session", json={"plan_id": p}, headers=h).status_code == 400
+
+    # 1) Start 15,90 € único
+    sid, amount = buy("start")
+    assert amount == 1590
+    assert client.get("/api/billing/entitlements", headers=h).json()["activated"] is False   # criar sessão ≠ pagar
+    assert stripe_pays(sid).json().get("activated") == "start"
+    ent = client.get("/api/billing/entitlements", headers=h).json()
+    assert ent["plan"] == "start" and ent["activated"] and ent["period_end"] is None
+    assert not any(_ai_status(client, h).values())                       # Start: 0 módulos de IA
+    assert client.get("/api/dashboard/overview", headers=h).status_code == 200
+    # reentrega do MESMO evento e entrega do evento "async_payment_succeeded" da mesma sessão
+    assert stripe_pays(sid).json().get("duplicate") is True
+    assert stripe_pays(sid, "checkout.session.async_payment_succeeded").json().get("duplicate") is True
+    assert _count("plan_activations", {"company_id": cid, "plan": "start"}) == 1
+    assert client.post("/api/billing/create-checkout-session", json={"plan_id": "start"}, headers=h).status_code == 400
+
+    # 2) Pro 14,90 € por 30 dias → exatamente 4 módulos
+    sid, amount = buy("pro")
+    assert amount == 1490
+    assert stripe_pays(sid).json().get("activated") == "pro"
+    st = _ai_status(client, h)
+    assert {m for m, ok in st.items() if ok} == set(PRO_AI_MODULES) and len([1 for ok in st.values() if not ok]) == 4
+    assert 29.9 < _days_left(client, h) <= 30.0
+    assert stripe_pays(sid).json().get("duplicate") is True
+    assert 29.9 < _days_left(client, h) <= 30.0                                # reentrega não prolonga
+    assert _count("plan_activations", {"company_id": cid, "plan": "pro"}) == 1
+
+    # 3) Complete 29,90 € (alternativa ao Pro, não se acumula) → 8 módulos, período novo de 30 dias
+    sid, amount = buy("complete")
+    assert amount == 2990
+    assert stripe_pays(sid).json().get("activated") == "complete"
+    assert all(_ai_status(client, h).values())
+    assert 29.9 < _days_left(client, h) <= 30.0
+
+    # 4) renovação manual ainda em vigor: novo pagamento prolonga a partir do fim atual (30 + 30 dias)
+    sid, _ = buy("complete")
+    assert stripe_pays(sid).json().get("activated") == "complete"
+    assert 59.9 < _days_left(client, h) <= 60.0
+
+    # 5) fim da validade: volta ao Start, dados e fluxos manuais intactos, IA bloqueada
+    before_calls = LLMSpy.calls
+    expire(cid)
+    ent = client.get("/api/billing/entitlements", headers=h).json()
+    assert ent["plan"] == "start" and ent["expired"] and ent["activated"] and ent["ai_modules_allowed"] == []
+    assert not any(_ai_status(client, h).values())
+    assert LLMSpy.calls == before_calls                                  # nenhum pedido ao modelo
+    assert client.get("/api/dashboard/overview", headers=h).status_code == 200
+    assert client.get("/api/budgets", headers=h).status_code == 200
+
+    # 6) renovar depois de expirar: período novo de 30 dias a partir de agora
+    sid, _ = buy("pro")
+    assert stripe_pays(sid).json().get("activated") == "pro"
+    assert 29.9 < _days_left(client, h) <= 30.0
+    assert {m for m, ok in _ai_status(client, h).items() if ok} == set(PRO_AI_MODULES)
+
+    # 7) contabilidade: 1 pagamento por sessão, todos "activated", nenhum a rever
+    assert _count("stripe_payments", {"company_id": cid, "status": "activated"}) == 5
+    assert _count("stripe_payments", {"company_id": cid, "status": {"$ne": "activated"}}) == 0
+
+
+def test_e2e_other_company_unaffected_by_payment(client, owner, stripe_on):
+    a, b = register(client, "isoA"), register(client, "isoB")
+    for c in (a, b):
+        assert post_hook(client, paid_event("cs_iso_" + c["company_id"][:6], c["company_id"], "start", 1590)).json().get("activated") == "start"
+    assert post_hook(client, paid_event("cs_iso_pro", a["company_id"], "pro", 1490)).json().get("activated") == "pro"
+    assert client.get("/api/billing/entitlements", headers=a["headers"]).json()["plan"] == "pro"
+    assert client.get("/api/billing/entitlements", headers=b["headers"]).json()["plan"] == "start"
