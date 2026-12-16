@@ -112,16 +112,53 @@ FAKE_SESSIONS = {}
 
 
 FAKE_STATUS = {}          # sid -> open | complete | expired   (como o Stripe)
-FAKE_FAIL = {"retrieve": False, "expire": False, "create": False}   # falhas simuladas (estado incerto)
+FAKE_FAIL = {"retrieve": False, "expire": False, "create": False, "list": False}   # falhas simuladas (estado incerto)
+FAKE_SCRIPT = []          # modos para as próximas criações: lost_response | fail_before | reject | server_error | idem_conflict
+FAKE_IDEM = {}            # chave de idempotência -> {body, session, error}  (o Stripe real guarda ≥ 24 h)
 
 
 def _fake_create(**kw):
+    key = kw.get("idempotency_key")
+    body = json.dumps({k: v for k, v in kw.items() if k not in ("api_key", "idempotency_key")}, sort_keys=True, default=str)
+    seen = FAKE_IDEM.get(key)
+    if seen:   # mesma chave: devolve o resultado guardado; parâmetros diferentes → erro de idempotência
+        if seen["body"] != body:
+            raise stripe.IdempotencyError("parâmetros diferentes para a mesma chave", http_status=400)
+        if seen["error"]:
+            raise seen["error"]
+        return seen["session"]
     if FAKE_FAIL["create"]:
-        raise RuntimeError("falha simulada ao criar")
+        raise stripe.InvalidRequestError("recusado (simulado)", param=None, http_status=400)
+    mode = FAKE_SCRIPT.pop(0) if FAKE_SCRIPT else "ok"
+    if mode == "fail_before":
+        raise stripe.APIConnectionError("sem ligação (simulado)")
+    if mode == "reject":
+        raise stripe.InvalidRequestError("recusado (simulado)", param=None, http_status=400)
+    if mode == "idem_conflict":
+        raise stripe.IdempotencyError("pedido em curso (simulado)", http_status=409)
+    if mode == "server_error":
+        err = stripe.APIError("erro interno (simulado)", http_status=500)
+        FAKE_IDEM[key] = {"body": body, "session": None, "error": err}
+        raise err
     sid = "cs_test_preview_" + uuid.uuid4().hex[:12]
     FAKE_SESSIONS[sid] = kw
     FAKE_STATUS[sid] = "open"
-    return {"id": sid, "url": f"{ORIGIN}/__preview__/checkout/{sid}"}
+    sess = {"id": sid, "url": f"{ORIGIN}/__preview__/checkout/{sid}", "status": "open",
+            "metadata": kw.get("metadata") or {}, "created": int(time.time())}
+    FAKE_IDEM[key] = {"body": body, "session": sess, "error": None}
+    if mode == "lost_response":   # criada, mas a resposta perde-se
+        raise stripe.APIConnectionError("resposta perdida (simulado)")
+    return sess
+
+
+def _fake_list(**kw):
+    if FAKE_FAIL["list"]:
+        raise stripe.APIConnectionError("sem ligação (simulado)")
+    data = []
+    for sid in FAKE_SESSIONS:
+        data.append({"id": sid, "url": f"{ORIGIN}/__preview__/checkout/{sid}", "status": FAKE_STATUS[sid],
+                     "metadata": FAKE_SESSIONS[sid].get("metadata") or {}, "created": 0})
+    return {"data": data, "has_more": False}
 
 
 def _fake_retrieve(sid, **kw):
@@ -141,6 +178,7 @@ def _fake_expire(sid, **kw):
 stripe.checkout.Session.create = staticmethod(_fake_create)
 stripe.checkout.Session.retrieve = staticmethod(_fake_retrieve)
 stripe.checkout.Session.expire = staticmethod(_fake_expire)
+stripe.checkout.Session.list = staticmethod(_fake_list)
 
 from fastapi import Request  # noqa: E402
 from fastapi.responses import HTMLResponse, JSONResponse  # noqa: E402
@@ -199,10 +237,35 @@ async def preview_expire(company_id: str):
 
 
 @app.post("/__preview__/stripe-fail")
-async def stripe_fail(retrieve: bool = False, expire: bool = False, create: bool = False):
-    """Só na prévia: faz as chamadas «consultar/expirar/criar» do Stripe falso falhar (estado incerto)."""
-    FAKE_FAIL.update({"retrieve": retrieve, "expire": expire, "create": create})
+async def stripe_fail(retrieve: bool = False, expire: bool = False, create: bool = False, list: bool = False):
+    """Só na prévia: faz as chamadas «consultar/expirar/recusar criação/listar» do Stripe falso falhar."""
+    FAKE_FAIL.update({"retrieve": retrieve, "expire": expire, "create": create, "list": list})
     return FAKE_FAIL
+
+
+@app.post("/__preview__/stripe-script")
+async def stripe_script(mode: str):
+    """Só na prévia: a PRÓXIMA criação de sessão corre mal assim: lost_response | fail_before | reject | server_error | idem_conflict."""
+    if mode not in ("lost_response", "fail_before", "reject", "server_error", "idem_conflict"):
+        return JSONResponse({"detail": "modo inválido"}, status_code=400)
+    FAKE_SCRIPT.append(mode)
+    return {"script": FAKE_SCRIPT}
+
+
+@app.post("/__preview__/restart-state")
+async def restart_state():
+    """Só na prévia: simula o reinício do processo (perde-se o estado em memória; a base de dados fica)."""
+    import checkout_guard
+    checkout_guard._INFLIGHT.clear(); checkout_guard._company_locks.clear()
+    return {"ok": True}
+
+
+@app.post("/__preview__/company/{company_id}/age-attempt")
+async def age_attempt(company_id: str):
+    """Só na prévia: faz passar o expires_at enviado ao Stripe (+ folga) para a tentativa por reconciliar."""
+    past = int(time.time()) - 3600
+    r = await server.raw_db.checkout_attempts.update_many({"company_id": company_id, "session_id": None, "status": "creating"}, {"$set": {"stripe_expires_at": past}})
+    return {"aged": r.modified_count}
 
 
 @app.post("/__preview__/checkout/{sid}/age")

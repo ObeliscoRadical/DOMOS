@@ -161,7 +161,7 @@ export default function PlanosPage() {
     const isStartBase = plan.id === 'start';
     const mine = pending.find((p) => p.plan === plan.id);
     const otherExtra = !isStartBase ? pending.find((p) => p.plan !== plan.id && p.plan !== 'start') : null;
-    if (payOn && mine && ['paid_pending', 'uncertain'].includes(mine.state)) {
+    if (payOn && mine && ['paid_pending', 'uncertain', 'creating'].includes(mine.state)) {
       return (
         <div data-testid={`pending-${plan.id}`} className="space-y-2">
           <Button data-testid={`recheck-${plan.id}`} variant="outline" disabled={!!busy} onClick={() => requestActivation(plan.id)} className="w-full h-12 rounded-xl border-zinc-700 text-zinc-200">
@@ -170,7 +170,9 @@ export default function PlanosPage() {
           <p data-testid={`pending-note-${plan.id}`} className="text-center text-xs text-amber-300">
             {mine.state === 'paid_pending'
               ? 'O pagamento já foi concluído e está a ser confirmado. Não será cobrado outra vez.'
-              : 'Não foi possível confirmar o estado da compra anterior. Nenhuma nova cobrança foi iniciada.'}
+              : mine.state === 'creating'
+                ? 'Não foi possível confirmar se o pagamento chegou a ser criado. Nenhuma nova cobrança foi iniciada: carregue em «Verificar de novo».'
+                : 'Não foi possível confirmar o estado da compra anterior. Nenhuma nova cobrança foi iniciada.'}
           </p>
         </div>
       );

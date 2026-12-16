@@ -221,33 +221,57 @@ def create_billing_router(db, get_current_user):
         if mode == "resume":
             await _log_event(company["id"], user, "checkout_resumed", plan_id, None, {"session": lock.get("session_id")})
             return {"url": lock["url"], "session_id": lock["session_id"], "resumed": True}
-        extra = {}
-        if guard.ttl_seconds() >= 1800:
-            extra["expires_at"] = int(guard.now_dt().timestamp()) + guard.ttl_seconds() + 60  # o Stripe exige ≥ 30 min
+        # Identidade estável da tentativa: chave de idempotência + parâmetros exatos, GRAVADOS antes de chamar o Stripe.
+        attempt_id = lock["attempt_id"]
+        stripe_expires = int(guard.now_dt().timestamp()) + guard.ttl_seconds() + 60       # o Stripe exige ≥ 30 min
+        params = {
+            "mode": "payment",
+            "client_reference_id": company["id"],
+            "customer_email": user.get("email"),
+            "line_items": [{"quantity": 1, "price_data": {
+                "currency": "eur", "unit_amount": expected_amount_cents(plan_id),
+                "product_data": {"name": label}}}],
+            "metadata": {"company_id": company["id"], "plan": plan_id, "attempt_id": attempt_id},
+            "payment_intent_data": {"metadata": {"company_id": company["id"], "plan": plan_id, "attempt_id": attempt_id}},
+            "success_url": f"{base}/planos?checkout=success",
+            "cancel_url": f"{base}/planos?checkout=cancel",
+            "expires_at": stripe_expires,
+        }
+        idem_key = f"domus-checkout-{attempt_id}"
         try:
-            session = await asyncio.to_thread(
-                lambda: stripe.checkout.Session.create(
-                    api_key=stripe_key(),
-                    mode="payment",
-                    client_reference_id=company["id"],
-                    customer_email=user.get("email"),
-                    line_items=[{"quantity": 1, "price_data": {
-                        "currency": "eur", "unit_amount": expected_amount_cents(plan_id),
-                        "product_data": {"name": label}}}],
-                    metadata={"company_id": company["id"], "plan": plan_id},
-                    payment_intent_data={"metadata": {"company_id": company["id"], "plan": plan_id}},
-                    success_url=f"{base}/planos?checkout=success",
-                    cancel_url=f"{base}/planos?checkout=cancel",
-                    **extra,
-                ))
-        except Exception as e:  # erro do Stripe: não expor detalhes; nada foi cobrado, não se repete sozinho
-            logger.error("Stripe checkout falhou: %s", type(e).__name__)
-            await db.raw.checkout_locks.delete_one({"_id": lock["_id"], "state": "creating"})
-            raise HTTPException(status_code=502, detail="Não foi possível iniciar o pagamento. Nada foi cobrado; tente novamente.")
-        await db.raw.checkout_attempts.insert_one({
-            "session_id": session["id"], "company_id": company["id"], "plan": plan_id,
-            "status": "open", "created_at": lock["created_at"], "amount_cents": expected_amount_cents(plan_id)})
-        await db.raw.checkout_locks.update_one({"_id": lock["_id"]}, {"$set": {"state": "ready", "session_id": session["id"], "url": session["url"]}})
+            await db.raw.checkout_attempts.insert_one({
+                "attempt_id": attempt_id, "session_id": None, "company_id": company["id"], "plan": plan_id,
+                "status": "creating", "created_at": lock["created_at"], "amount_cents": expected_amount_cents(plan_id),
+                "idempotency_key": idem_key, "params": params, "stripe_expires_at": stripe_expires})
+        except Exception as e:  # nada foi enviado ao Stripe: pode libertar com segurança
+            logger.error("Não foi possível gravar a tentativa de checkout (%s)", type(e).__name__)
+            await db.raw.checkout_locks.delete_one({"_id": lock["_id"], "attempt_id": attempt_id})
+            raise HTTPException(status_code=503, detail="Não foi possível iniciar o pagamento. Nada foi cobrado; tente novamente.")
+        guard._INFLIGHT.add(attempt_id)
+        try:
+            session = await guard.create_session(stripe, stripe_key(), params, idem_key)
+        except Exception as e:
+            kind = guard.classify_error(e)
+            logger.error("Stripe checkout falhou (%s, %s)", type(e).__name__, kind)
+            if kind == "definitive":   # o Stripe recusou o pedido: nada foi criado
+                await guard.release(db.raw, company["id"], plan_id, None, "rejected", attempt_id)
+                raise HTTPException(status_code=502, detail="O pagamento não pôde ser iniciado (pedido recusado). Nada foi cobrado.")
+            # resultado indeterminado: a sessão pode existir. Reserva e tentativa ficam; nunca se abre outra sozinho.
+            await db.raw.checkout_locks.update_one({"_id": lock["_id"], "attempt_id": attempt_id}, {"$set": {"unresolved": True}})
+            raise HTTPException(status_code=409, detail={"code": "checkout_creation_unconfirmed", "pending": guard._public({**lock, "state": "creating"}),
+                                "message": "Não foi possível confirmar se o pagamento chegou a ser criado. Não foi iniciada nenhuma nova cobrança; volte a verificar daqui a pouco."})
+        finally:
+            guard._INFLIGHT.discard(attempt_id)
+        try:
+            await guard.save_session(db.raw, lock["_id"], attempt_id, session)
+        except Exception as e:  # a sessão existe no Stripe mas o retorno não ficou gravado: reconciliar, não duplicar
+            logger.error("Sessão criada mas retorno não gravado (%s)", type(e).__name__)
+            try:   # marca já como a reconciliar (se a gravação continuar a falhar, a reserva e a tentativa ficam na mesma)
+                await db.raw.checkout_locks.update_one({"_id": lock["_id"], "attempt_id": attempt_id}, {"$set": {"unresolved": True}})
+            except Exception:
+                pass
+            raise HTTPException(status_code=503, detail={"code": "checkout_result_not_saved", "pending": guard._public({**lock, "state": "creating"}),
+                                "message": "O pagamento foi preparado mas não ficou registado. Não foi iniciada nenhuma nova cobrança; volte a verificar daqui a pouco."})
         await _log_event(company["id"], user, "checkout_started", plan_id, None, {"session": session["id"]})
         return {"url": session["url"], "session_id": session["id"], "resumed": False}
 
@@ -268,10 +292,21 @@ def create_billing_router(db, get_current_user):
             return {"canceled": [], "pending": []}
         canceled, kept = [], []
         for lock in locks:
+            if lock.get("state") == "creating" and lock.get("attempt_id") in guard._INFLIGHT:
+                kept.append(guard._public(lock))            # a criar agora neste processo: não cancelar a meio
+                continue
+            if lock.get("state") == "creating" or not lock.get("session_id"):
+                # sem session_id NÃO é «fechada»: reconciliar primeiro (replay idempotente / procura / expiração)
+                outcome, lock2 = await guard.reconcile(db.raw, stripe, stripe_key(), lock) if payments_enabled() else ("unresolved", lock)
+                if outcome == "released":
+                    canceled.append(lock["plan"]); continue
+                if outcome == "unresolved":
+                    kept.append(guard._public({**lock, "state": "creating"})); continue
+                lock = lock2 or lock
             sid = lock.get("session_id")
-            outcome = await guard.stripe_close(stripe, stripe_key(), sid) if (sid and payments_enabled()) else ("closed" if not sid and lock.get("state") != "creating" else "unknown")
+            outcome = await guard.stripe_close(stripe, stripe_key(), sid) if (sid and payments_enabled()) else "unknown"
             if outcome == "closed":
-                await guard.release(db.raw, company["id"], lock["plan"], sid, "canceled")
+                await guard.release(db.raw, company["id"], lock["plan"], sid, "canceled", lock.get("attempt_id"))
                 canceled.append(lock["plan"])
             else:
                 state = "paid_pending" if outcome == "paid" else "uncertain"
@@ -315,15 +350,21 @@ def create_billing_router(db, get_current_user):
         except Exception:
             return {"received": True, "duplicate": True}
 
+        attempt_id = (obj.get("metadata") or {}).get("attempt_id")
+
         async def review(reason: str, attempt_status: str = "needs_review"):
             await db.raw.stripe_payments.update_one({"session_id": session_id}, {"$set": {"status": "needs_review", "reason": reason}})
-            await guard.release(db.raw, company_id, plan_id, session_id, attempt_status)
+            await guard.release(db.raw, company_id, plan_id, session_id, attempt_status, attempt_id)
             logger.error("Webhook Stripe: pagamento %s requer revisão (%s) — nada foi ativado", session_id, reason)
             return {"received": True, "needs_review": True, "reason": reason}
 
         if obj.get("amount_total") != expected_amount_cents(plan_id) or (obj.get("currency") or "").lower() != "eur":
             return await review("amount_mismatch")
         attempt = await db.raw.checkout_attempts.find_one({"session_id": session_id}, {"_id": 0})
+        if not attempt and attempt_id:   # o retorno da criação nunca foi gravado: o pagamento identifica a tentativa
+            attempt = await db.raw.checkout_attempts.find_one({"attempt_id": attempt_id}, {"_id": 0})
+            if attempt:
+                await db.raw.checkout_attempts.update_one({"attempt_id": attempt_id}, {"$set": {"session_id": session_id}})
         company = await db.raw.companies.find_one({"id": company_id}, {"subscription": 1}) or {}
         eff = resolve_effective_plan(company.get("subscription"))
         claimed_start = False
@@ -353,7 +394,7 @@ def create_billing_router(db, get_current_user):
                 await db.raw.entitlement_claims.delete_one({"_id": f"start:{company_id}"})
             return await review(str(e.detail))
         await db.raw.stripe_payments.update_one({"session_id": session_id}, {"$set": {"status": "activated", "activated_at": datetime.now(timezone.utc).isoformat()}})
-        await guard.release(db.raw, company_id, plan_id, session_id, "paid")
+        await guard.release(db.raw, company_id, plan_id, session_id, "paid", attempt_id)
         return {"received": True, "activated": plan_id}
 
     @billing_router.post("/webhook")
@@ -380,7 +421,7 @@ def create_billing_router(db, get_current_user):
             md = obj.get("metadata") or {}
             cid, pl = md.get("company_id"), normalize_plan_name(md.get("plan") or "")
             if cid and obj.get("id") and md.get("plan"):
-                await guard.release(db.raw, cid, pl, obj["id"], "expired")
+                await guard.release(db.raw, cid, pl, obj["id"], "expired", md.get("attempt_id"))
             return {"received": True, "released": bool(cid)}
         if etype not in ("checkout.session.completed", "checkout.session.async_payment_succeeded"):
             return {"received": True, "ignored": etype}
