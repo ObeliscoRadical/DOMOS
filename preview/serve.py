@@ -111,12 +111,36 @@ import stripe  # noqa: E402
 FAKE_SESSIONS = {}
 
 
+FAKE_STATUS = {}          # sid -> open | complete | expired   (como o Stripe)
+FAKE_FAIL = {"retrieve": False, "expire": False, "create": False}   # falhas simuladas (estado incerto)
+
+
 def _fake_create(**kw):
+    if FAKE_FAIL["create"]:
+        raise RuntimeError("falha simulada ao criar")
     sid = "cs_test_preview_" + uuid.uuid4().hex[:12]
     FAKE_SESSIONS[sid] = kw
+    FAKE_STATUS[sid] = "open"
     return {"id": sid, "url": f"{ORIGIN}/__preview__/checkout/{sid}"}
 
+
+def _fake_retrieve(sid, **kw):
+    if FAKE_FAIL["retrieve"]:
+        raise RuntimeError("falha simulada ao consultar")
+    return {"id": sid, "status": FAKE_STATUS[sid]}
+
+
+def _fake_expire(sid, **kw):
+    if FAKE_FAIL["expire"]:
+        raise RuntimeError("falha simulada ao expirar")
+    if FAKE_STATUS[sid] != "open":
+        raise RuntimeError("sessão não está aberta")
+    FAKE_STATUS[sid] = "expired"
+    return {"id": sid, "status": "expired"}
+
 stripe.checkout.Session.create = staticmethod(_fake_create)
+stripe.checkout.Session.retrieve = staticmethod(_fake_retrieve)
+stripe.checkout.Session.expire = staticmethod(_fake_expire)
 
 from fastapi import Request  # noqa: E402
 from fastapi.responses import HTMLResponse, JSONResponse  # noqa: E402
@@ -128,6 +152,8 @@ async def fake_checkout(sid: str):
     kw = FAKE_SESSIONS.get(sid)
     if not kw:
         return HTMLResponse("Sessão desconhecida", status_code=404)
+    if FAKE_STATUS.get(sid) != "open":
+        return HTMLResponse(f"<body data-testid='fake-closed'>Esta sessão de pagamento já não está aberta ({FAKE_STATUS.get(sid)}).</body>", status_code=410)
     it = kw["line_items"][0]["price_data"]
     amount = f"{it['unit_amount'] / 100:.2f}".replace(".", ",")
     return f"""<!DOCTYPE html><html lang="pt"><meta charset="utf-8"><title>Checkout de TESTE</title>
@@ -143,10 +169,14 @@ async def fake_checkout(sid: str):
 
 
 @app.post("/__preview__/checkout/{sid}/pay")
-async def fake_pay(sid: str):
+async def fake_pay(sid: str, force: int = 0):
+    """force=1 só para testes: marca como paga mesmo uma sessão já fechada (simula um pagamento que chegou tarde)."""
     kw = FAKE_SESSIONS.get(sid)
     if not kw:
         return JSONResponse({"detail": "desconhecida"}, status_code=404)
+    if FAKE_STATUS.get(sid) != "open" and not force:
+        return JSONResponse({"detail": f"sessão {FAKE_STATUS.get(sid)}"}, status_code=410)
+    FAKE_STATUS[sid] = "complete"
     amount = kw["line_items"][0]["price_data"]["unit_amount"]
     ev = {"id": "evt_" + sid, "object": "event", "type": "checkout.session.completed",
           "data": {"object": {"id": sid, "object": "checkout.session", "payment_status": "paid",
@@ -168,11 +198,26 @@ async def preview_expire(company_id: str):
     return {"ok": True}
 
 
+@app.post("/__preview__/stripe-fail")
+async def stripe_fail(retrieve: bool = False, expire: bool = False, create: bool = False):
+    """Só na prévia: faz as chamadas «consultar/expirar/criar» do Stripe falso falhar (estado incerto)."""
+    FAKE_FAIL.update({"retrieve": retrieve, "expire": expire, "create": create})
+    return FAKE_FAIL
+
+
+@app.post("/__preview__/checkout/{sid}/age")
+async def age_checkout(sid: str):
+    """Só na prévia: faz a reserva desta sessão caducar já (simula passar o prazo de 30 min)."""
+    past = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+    r = await server.raw_db.checkout_locks.update_many({"session_id": sid}, {"$set": {"expires_at": past}})
+    return {"aged": r.modified_count}
+
+
 @app.get("/__preview__/checkouts")
 async def preview_checkouts():
     """Só na prévia: sessões de checkout criadas (plano, valor em cêntimos, empresa) — prova de quem foi cobrado e quantas vezes."""
     return [{"id": k, "plan": v["metadata"].get("plan"), "amount_cents": v["line_items"][0]["price_data"]["unit_amount"],
-             "company_id": v["metadata"].get("company_id")} for k, v in FAKE_SESSIONS.items()]
+             "company_id": v["metadata"].get("company_id"), "status": FAKE_STATUS.get(k)} for k, v in FAKE_SESSIONS.items()]
 
 
 @app.get("/__preview__/outbox")

@@ -552,18 +552,39 @@ import stripe  # noqa: E402
 WHSEC = "whsec_test_local_secret"
 
 
+FAKE_STRIPE = {"status": {}, "fail": {}}
+
+
 @pytest.fixture
 def stripe_on(monkeypatch):
     monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_fake_never_used")
     monkeypatch.setenv("STRIPE_WEBHOOK_SECRET", WHSEC)
     monkeypatch.setenv("FRONTEND_URL", "https://previa.example.test")
     created = []
+    FAKE_STRIPE.update(status={}, fail={"retrieve": False, "expire": False, "create": False})
 
     def fake_create(**kw):
+        if FAKE_STRIPE["fail"]["create"]:
+            raise RuntimeError("falha simulada")
         created.append(kw)
-        return {"id": f"cs_test_{len(created)}", "url": f"https://checkout.stripe.test/{len(created)}"}
+        sid = f"cs_test_{uuid.uuid4().hex[:8]}_{len(created)}"
+        FAKE_STRIPE["status"][sid] = "open"
+        return {"id": sid, "url": f"https://checkout.stripe.test/{sid}"}
+
+    def fake_retrieve(sid, **kw):
+        if FAKE_STRIPE["fail"]["retrieve"]:
+            raise RuntimeError("falha simulada")
+        return {"id": sid, "status": FAKE_STRIPE["status"][sid]}
+
+    def fake_expire(sid, **kw):
+        if FAKE_STRIPE["fail"]["expire"] or FAKE_STRIPE["status"][sid] != "open":
+            raise RuntimeError("não expirável")
+        FAKE_STRIPE["status"][sid] = "expired"
+        return {"id": sid, "status": "expired"}
 
     monkeypatch.setattr(stripe.checkout.Session, "create", staticmethod(fake_create))
+    monkeypatch.setattr(stripe.checkout.Session, "retrieve", staticmethod(fake_retrieve))
+    monkeypatch.setattr(stripe.checkout.Session, "expire", staticmethod(fake_expire))
     return created
 
 
@@ -842,3 +863,168 @@ def test_new_company_before_start_has_no_app_functions_and_cannot_request_extras
     assert client.post("/api/billing/request-activation", json={"plan_id": "pro"}, headers=h).status_code == 200
     # o Start não se paga outra vez
     assert client.post("/api/billing/request-activation", json={"plan_id": "start"}, headers=h).status_code == 400
+
+
+# ── Cobrança duplicada: retomar, simultaneidade, cancelamento/expiração, estados incertos ─────────
+def _db(coro_fn):
+    loop = asyncio.new_event_loop()
+    try:
+        return loop.run_until_complete(coro_fn(server.raw_db))
+    finally:
+        loop.close()
+
+
+def _checkout(client, h, plan):
+    return client.post("/api/billing/create-checkout-session", json={"plan_id": plan}, headers=h)
+
+
+def _pay(client, c, sid, plan, status="paid"):
+    amount = {"start": 1590, "pro": 1490, "complete": 2990}[plan]
+    ev = paid_event(sid, c["company_id"], plan, amount, status)
+    return post_hook(client, ev)
+
+
+def _age(sid):
+    past = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+    _db(lambda d: d.checkout_locks.update_many({"session_id": sid}, {"$set": {"expires_at": past}}))
+
+
+def test_reopening_start_while_pending_resumes_same_session_and_second_payment_is_not_accepted(client, owner, stripe_on):
+    c = register(client, "dupstart"); h = c["headers"]
+    r1 = _checkout(client, h, "start"); r2 = _checkout(client, h, "start"); r3 = _checkout(client, h, "start")
+    assert r1.status_code == r2.status_code == r3.status_code == 200
+    assert r1.json()["session_id"] == r2.json()["session_id"] == r3.json()["session_id"]
+    assert r1.json()["resumed"] is False and r2.json()["resumed"] is True and r3.json()["url"] == r1.json()["url"]
+    assert len(stripe_on) == 1                                            # uma única sessão no Stripe
+    pend = client.get("/api/billing/subscription", headers=h).json()["pending_checkouts"]
+    assert len(pend) == 1 and pend[0]["plan"] == "start" and pend[0]["state"] == "ready"
+    sid = r1.json()["session_id"]
+    assert _pay(client, c, sid, "start").json().get("activated") == "start"
+    assert client.get("/api/billing/subscription", headers=h).json()["pending_checkouts"] == []   # reserva libertada
+    # defesa no webhook: uma 2.ª sessão de Start dada como paga (ex.: criada antes desta correção) não é aceite
+    r = _pay(client, c, "cs_test_second_session_forged", "start")
+    assert r.json().get("needs_review") is True and r.json()["reason"] == "duplicate_start_payment"
+    assert _db(lambda d: d.plan_activations.count_documents({"company_id": c["company_id"], "plan": "start"})) == 1
+    row = _db(lambda d: d.stripe_payments.find_one({"session_id": "cs_test_second_session_forged"}))
+    assert row["status"] == "needs_review"
+    assert client.get("/api/billing/entitlements", headers=h).json()["plan"] == "start"
+
+
+def test_simultaneous_checkout_requests_create_a_single_session(client, owner, stripe_on):
+    import httpx
+    c = register(client, "simult"); h = c["headers"]
+
+    async def burst():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server.app), base_url="https://testserver") as ac:
+            return await asyncio.gather(*[ac.post("/api/billing/create-checkout-session", json={"plan_id": "start"}, headers=h) for _ in range(8)])
+    rs = asyncio.new_event_loop().run_until_complete(burst())
+    assert all(r.status_code == 200 for r in rs), [r.text for r in rs]
+    assert len({r.json()["session_id"] for r in rs}) == 1
+    assert sum(1 for r in rs if not r.json()["resumed"]) == 1
+    assert len(stripe_on) == 1
+
+
+def test_cancel_expire_and_new_attempt_for_start(client, owner, stripe_on):
+    c = register(client, "cancel"); h = c["headers"]
+    sid1 = _checkout(client, h, "start").json()["session_id"]
+    r = client.post("/api/billing/cancel-checkout", json={"plan_id": "start"}, headers=h)
+    assert r.status_code == 200 and r.json()["canceled"] == ["start"]
+    assert FAKE_STRIPE["status"][sid1] == "expired"                       # fechada no Stripe, não só esquecida
+    assert client.get("/api/billing/subscription", headers=h).json()["pending_checkouts"] == []
+    sid2 = _checkout(client, h, "start").json()
+    assert sid2["session_id"] != sid1 and sid2["resumed"] is False       # nova tentativa legítima
+    # expiração por tempo: reserva caduca, sessão ainda aberta no Stripe → fecha-se e abre-se outra
+    _age(sid2["session_id"])
+    sid3 = _checkout(client, h, "start").json()
+    assert sid3["session_id"] not in (sid1, sid2["session_id"]) and FAKE_STRIPE["status"][sid2["session_id"]] == "expired"
+    # um pagamento tardio da sessão antiga (já fechada) e depois o da nova: só o 1.º ativa, o outro fica para revisão
+    assert _pay(client, c, sid2["session_id"], "start").json().get("activated") == "start"
+    late = _pay(client, c, sid3["session_id"], "start").json()
+    assert late.get("needs_review") and late["reason"] == "duplicate_start_payment"
+    assert _db(lambda d: d.plan_activations.count_documents({"company_id": c["company_id"], "plan": "start"})) == 1
+    # webhook de sessão expirada liberta a reserva
+    c2 = register(client, "expwh"); h2 = c2["headers"]
+    s = _checkout(client, h2, "start").json()["session_id"]
+    ev = {"id": "evt_exp_" + s, "type": "checkout.session.expired", "data": {"object": {"id": s, "metadata": {"company_id": c2["company_id"], "plan": "start"}}}}
+    assert post_hook(client, ev).json().get("released") is True
+    assert client.get("/api/billing/subscription", headers=h2).json()["pending_checkouts"] == []
+
+
+def test_uncertain_states_never_start_another_charge_automatically(client, owner, stripe_on):
+    c = register(client, "incerto"); h = c["headers"]
+    sid = _checkout(client, h, "start").json()["session_id"]
+    # a) reserva caducada e o Stripe não responde → estado incerto, nenhuma nova sessão
+    _age(sid)
+    FAKE_STRIPE["fail"]["retrieve"] = True
+    for _ in range(3):
+        r = _checkout(client, h, "start")
+        assert r.status_code == 409 and r.json()["detail"]["code"] == "checkout_state_uncertain"
+    assert len(stripe_on) == 1
+    assert client.get("/api/billing/subscription", headers=h).json()["pending_checkouts"][0]["state"] == "uncertain"
+    # cancelar sem confirmação do Stripe também não liberta
+    assert client.post("/api/billing/cancel-checkout", json={}, headers=h).status_code == 409
+    assert len(stripe_on) == 1
+    # b) o Stripe volta: sessão aberta é fechada e só então se abre outra
+    FAKE_STRIPE["fail"]["retrieve"] = False
+    r = _checkout(client, h, "start")
+    assert r.status_code == 200 and r.json()["session_id"] != sid and FAKE_STRIPE["status"][sid] == "expired"
+    # c) reserva caducada mas o Stripe diz que JÁ foi paga (webhook ainda não chegou) → não abrir outra
+    sid_b = r.json()["session_id"]; _age(sid_b); FAKE_STRIPE["status"][sid_b] = "complete"
+    r = _checkout(client, h, "start")
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "payment_being_confirmed" and len(stripe_on) == 2
+    assert _pay(client, c, sid_b, "start").json().get("activated") == "start"      # o webhook chega: ativa e liberta
+    assert client.get("/api/billing/subscription", headers=h).json()["pending_checkouts"] == []
+    # d) falha ao criar a sessão: nada fica reservado, nada é repetido sozinho
+    c2 = register(client, "falhacria"); h2 = c2["headers"]
+    FAKE_STRIPE["fail"]["create"] = True
+    assert _checkout(client, h2, "start").status_code == 502
+    FAKE_STRIPE["fail"]["create"] = False
+    assert client.get("/api/billing/subscription", headers=h2).json()["pending_checkouts"] == []
+    assert _checkout(client, h2, "start").status_code == 200
+
+
+def test_extras_have_the_same_protection_without_blocking_legitimate_purchases(client, owner, stripe_on):
+    c = register(client, "extras"); h = c["headers"]
+    assert _checkout(client, h, "start").status_code == 200
+    assert _pay(client, c, client.get("/api/billing/subscription", headers=h).json()["pending_checkouts"][0]["session_id"], "start").json().get("activated") == "start"
+    a = _checkout(client, h, "pro").json(); b = _checkout(client, h, "pro").json()
+    assert a["session_id"] == b["session_id"] and b["resumed"] is True
+    # Complete enquanto o Pro está em aberto: recusado com a indicação da compra em aberto
+    r = _checkout(client, h, "complete")
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "other_checkout_open" and r.json()["detail"]["pending"]["plan"] == "pro"
+    assert len(stripe_on) == 2
+    # cancelar o Pro e escolher o Complete é legítimo
+    assert client.post("/api/billing/cancel-checkout", json={"plan_id": "pro"}, headers=h).status_code == 200
+    comp = _checkout(client, h, "complete")
+    assert comp.status_code == 200
+    assert _pay(client, c, comp.json()["session_id"], "complete").json().get("activated") == "complete"
+    assert 29.9 < _days_left(client, h) <= 30.0
+    # renovação antecipada deliberada (nova compra depois da anterior estar paga) é permitida: 30 + 30 dias
+    again = _checkout(client, h, "complete")
+    assert again.status_code == 200 and again.json()["resumed"] is False
+    assert _pay(client, c, again.json()["session_id"], "complete").json().get("activated") == "complete"
+    assert 59.9 < _days_left(client, h) <= 60.0
+    # pagamento de uma sessão do mesmo extra que estava aberta ao mesmo tempo que outra já paga → revisão, +0 dias
+    last = _checkout(client, h, "complete").json()["session_id"]
+    _db(lambda d: d.checkout_attempts.insert_one({"session_id": "cs_forged_parallel", "company_id": c["company_id"], "plan": "complete",
+                                                 "status": "open", "created_at": (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat(), "amount_cents": 2990}))
+    assert _pay(client, c, last, "complete").json().get("activated") == "complete"
+    dup = _pay(client, c, "cs_forged_parallel", "complete").json()
+    assert dup.get("needs_review") and dup["reason"] == "overlapping_extra_payment"
+    assert 89.9 < _days_left(client, h) <= 90.0                              # só a compra deliberada somou
+    # depois da expiração a compra volta a ser possível, sem bloqueios herdados
+    _db(lambda d: d.companies.update_one({"id": c["company_id"]}, {"$set": {"subscription.current_period_end": (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()}}))
+    ex = _checkout(client, h, "pro")
+    assert ex.status_code == 200 and ex.json()["resumed"] is False
+    assert _pay(client, c, ex.json()["session_id"], "pro").json().get("activated") == "pro"
+    assert 29.9 < _days_left(client, h) <= 30.0
+    assert _db(lambda d: d.plan_activations.count_documents({"company_id": c["company_id"], "plan": "start"})) == 1
+
+
+def test_manual_super_admin_activation_closes_pending_checkout_and_late_payment_is_not_double_counted(client, owner, stripe_on):
+    c = register(client, "manual"); h = c["headers"]
+    sid = _checkout(client, h, "start").json()["session_id"]
+    assert activate(client, owner, c["company_id"], "start").status_code == 200
+    assert client.get("/api/billing/subscription", headers=h).json()["pending_checkouts"] == []
+    r = _pay(client, c, sid, "start").json()
+    assert r.get("needs_review") and r["reason"] == "duplicate_start_payment"

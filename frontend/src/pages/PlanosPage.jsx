@@ -49,6 +49,7 @@ export default function PlanosPage() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(null);
   const [payOn, setPayOn] = useState(false);
+  const [pending, setPending] = useState([]);   // compras em aberto (retomar / cancelar / a confirmar)
 
   const fetchData = useCallback(async () => {
     try {
@@ -56,6 +57,7 @@ export default function PlanosPage() {
       setPlans(plansRes.data?.plans || []);
       setPayOn(Boolean(plansRes.data?.online_payments_enabled));
       setSubData(subRes.data);
+      setPending(subRes.data?.pending_checkouts || []);
       trackEvent('plan_viewed', subRes.data?.subscription?.plan, null);
     } catch {
       toast.error('Não foi possível carregar os planos.');
@@ -69,7 +71,12 @@ export default function PlanosPage() {
   // Regresso do Stripe: o webhook pode demorar alguns segundos a ativar o plano.
   const checkout = searchParams.get('checkout');
   useEffect(() => {
-    if (checkout === 'cancel') { toast.info('Pagamento cancelado. Nada foi cobrado.'); return undefined; }
+    if (checkout === 'cancel') {
+      // regresso sem pagar: fecha a sessão no Stripe para que a nova tentativa seja limpa (se falhar, fica retomável)
+      toast.info('Pagamento cancelado. Nada foi cobrado.');
+      api.post('/billing/cancel-checkout', {}).catch(() => {}).finally(() => fetchData());
+      return undefined;
+    }
     if (checkout !== 'success') return undefined;
     toast.success('Pagamento recebido. A ativar o seu plano…');
     let tries = 0;
@@ -89,7 +96,13 @@ export default function PlanosPage() {
   const requestedPlan = sub.activation_requested_plan;
   const required = searchParams.get('required') === 'true' && !activated;
 
+  const errText = (err, fallback) => {
+    const d = err?.response?.data?.detail;
+    return (d && typeof d === 'object' ? d.message : d) || fallback;
+  };
+
   const requestActivation = async (planId) => {
+    if (busy) return;   // impede cliques/ações simultâneas: o servidor também retoma a mesma sessão
     setBusy(planId);
     try {
       if (payOn) {
@@ -100,8 +113,23 @@ export default function PlanosPage() {
       toast.success(data?.message || 'Pedido registado.');
       await fetchData();
     } catch (err) {
-      toast.error(err?.response?.data?.detail || 'Não foi possível registar o pedido.');
+      toast.error(errText(err, 'Não foi possível registar o pedido.'));
+      await fetchData();   // o estado da compra em aberto pode ter mudado
     } finally {
+      setBusy(null);
+    }
+  };
+
+  const cancelPending = async (planId) => {
+    if (busy) return;
+    setBusy(`cancel-${planId}`);
+    try {
+      await api.post('/billing/cancel-checkout', { plan_id: planId });
+      toast.success('Compra cancelada. Nada foi cobrado.');
+    } catch (err) {
+      toast.error(errText(err, 'Não foi possível confirmar o cancelamento. Nada foi cobrado de novo.'));
+    } finally {
+      await fetchData();
       setBusy(null);
     }
   };
@@ -129,6 +157,48 @@ export default function PlanosPage() {
   const allAiModules = (byId.complete?.ai_module_details || []);
   const proKeys = new Set((byId.pro?.ai_module_details || []).map((m) => m.key));
 
+  const pendingUI = (plan) => {
+    const isStartBase = plan.id === 'start';
+    const mine = pending.find((p) => p.plan === plan.id);
+    const otherExtra = !isStartBase ? pending.find((p) => p.plan !== plan.id && p.plan !== 'start') : null;
+    if (payOn && mine && ['paid_pending', 'uncertain'].includes(mine.state)) {
+      return (
+        <div data-testid={`pending-${plan.id}`} className="space-y-2">
+          <Button data-testid={`recheck-${plan.id}`} variant="outline" disabled={!!busy} onClick={() => requestActivation(plan.id)} className="w-full h-12 rounded-xl border-zinc-700 text-zinc-200">
+            {busy === plan.id ? <Loader2 className="h-4 w-4 animate-spin" /> : (mine.state === 'paid_pending' ? 'A confirmar o pagamento…' : 'Verificar de novo')}
+          </Button>
+          <p data-testid={`pending-note-${plan.id}`} className="text-center text-xs text-amber-300">
+            {mine.state === 'paid_pending'
+              ? 'O pagamento já foi concluído e está a ser confirmado. Não será cobrado outra vez.'
+              : 'Não foi possível confirmar o estado da compra anterior. Nenhuma nova cobrança foi iniciada.'}
+          </p>
+        </div>
+      );
+    }
+    if (payOn && mine) {
+      return (
+        <div data-testid={`pending-${plan.id}`} className="space-y-2">
+          <Button data-testid={`resume-${plan.id}`} disabled={!!busy} onClick={() => requestActivation(plan.id)}
+            className={`w-full h-12 rounded-xl font-black text-sm ${plan.is_popular ? 'bg-yellow-400 text-zinc-950 hover:bg-yellow-500' : 'bg-zinc-800 text-white hover:bg-zinc-700'}`}>
+            {busy === plan.id ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Retomar pagamento'}
+          </Button>
+          <button data-testid={`cancel-pending-${plan.id}`} disabled={!!busy} onClick={() => cancelPending(plan.id)} className="block w-full text-center text-xs text-zinc-400 underline hover:text-zinc-200">
+            Cancelar esta compra
+          </button>
+        </div>
+      );
+    }
+    if (payOn && otherExtra) {
+      return (
+        <div data-testid={`blocked-by-pending-${plan.id}`} className="space-y-2">
+          <Button disabled className="w-full h-12 rounded-xl font-black text-sm bg-zinc-800 text-zinc-500">Comprar</Button>
+          <p className="text-center text-xs text-zinc-400">Tem uma compra do Domus {otherExtra.plan === 'pro' ? 'Pro' : 'Complete'} em aberto. Retome-a ou cancele-a primeiro.</p>
+        </div>
+      );
+    }
+    return null;
+  };
+
   const ctaFor = (plan) => {
     const isCurrent = currentPlan === plan.id && !expired;
     const isStartBase = plan.id === 'start';
@@ -138,9 +208,11 @@ export default function PlanosPage() {
           <div data-testid={`current-${plan.id}`} className="flex items-center justify-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 py-3 text-sm font-bold text-emerald-300">
             <ShieldCheck size={16} /> Plano atual · termina a {fmtDate(sub.current_period_end)}
           </div>
-          <Button data-testid={`renew-${plan.id}`} variant="outline" disabled={busy === plan.id} onClick={() => requestActivation(plan.id)} className="w-full rounded-xl border-zinc-700 text-zinc-200">
-            {busy === plan.id ? <Loader2 className="h-4 w-4 animate-spin" /> : (payOn ? 'Renovar por 30 dias' : 'Pedir renovação (manual)')}
-          </Button>
+          {pendingUI(plan) || (
+            <Button data-testid={`renew-${plan.id}`} variant="outline" disabled={!!busy} onClick={() => requestActivation(plan.id)} className="w-full rounded-xl border-zinc-700 text-zinc-200">
+              {busy === plan.id ? <Loader2 className="h-4 w-4 animate-spin" /> : (payOn ? 'Renovar por 30 dias' : 'Pedir renovação (manual)')}
+            </Button>
+          )}
         </div>
       );
     }
@@ -171,11 +243,13 @@ export default function PlanosPage() {
         </div>
       );
     }
+    const pendingNode = pendingUI(plan);
+    if (pendingNode) return pendingNode;
     const alreadyAsked = !payOn && requestedPlan === plan.id;
     return (
       <Button
         data-testid={`request-${plan.id}`}
-        disabled={busy === plan.id || alreadyAsked}
+        disabled={!!busy || alreadyAsked}
         onClick={() => requestActivation(plan.id)}
         className={`w-full h-12 rounded-xl font-black text-sm ${plan.is_popular ? 'bg-yellow-400 text-zinc-950 hover:bg-yellow-500' : 'bg-zinc-800 text-white hover:bg-zinc-700'}`}
       >

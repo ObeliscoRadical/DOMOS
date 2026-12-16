@@ -49,6 +49,10 @@ async def apply_plan_activation(raw_db, company_id: str, plan: str, days: Option
         "activation_requested_plan": None,
     })
     await raw_db.companies.update_one({"id": company_id}, {"$set": {"subscription": sub, "status": "active"}})
+    # a ativação manual (Super Admin) fecha a reserva de compra em aberto do mesmo grupo; se a sessão ainda for
+    # paga no Stripe, o webhook trata-a como duplicada (needs_review) em vez de ativar outra vez.
+    if source != "stripe":
+        await raw_db.checkout_locks.delete_many({"company_id": company_id, "group": "start" if key == PLAN_START else "extra"})
     await raw_db.plan_activations.insert_one({
         "company_id": company_id, "plan": key, "days": days, "by": by, "source": source,
         "at": now.isoformat(), "period_end": sub.get("current_period_end"), **(extra or {}),
