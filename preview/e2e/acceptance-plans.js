@@ -77,9 +77,9 @@ const same = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].s
   }
   const login = (await A('POST', '/auth/login', { email, password: 'segredo123' })).b;
   const T = login.access_token, CID = login.company_id;
-  const gated = [['GET', '/budgets'], ['POST', '/budgets', { title: 'x', client_name: 'y', items: [] }], ['GET', '/clients'], ['GET', '/dashboard/overview'], ['GET', '/expenses'], ['GET', '/materials'], ['GET', '/users'], ['GET', '/agenda'], ['GET', '/employees']];
+  const gated = [['GET', '/budgets'], ['POST', '/budgets', { title: 'x', client_name: 'y', items: [] }], ['GET', '/clients'], ['GET', '/dashboard/overview'], ['GET', '/expenses'], ['GET', '/materials'], ['GET', '/users'], ['GET', '/payroll/employees'], ['GET', '/payroll/attendance']];
   const gatedStatus = []; for (const [m, p, b] of gated) gatedStatus.push(`${m} ${p}=${(await A(m, p, b, T)).s}`);
-  ok('1-cadastro', 'servidor: gestão manual recusada (402) antes do Start', gatedStatus.every((x) => /=(402|404|405)$/.test(x)) && gatedStatus.filter((x) => x.endsWith('=402')).length >= 6, gatedStatus.join(' '));
+  ok('1-cadastro', 'servidor: gestão manual recusada (402) antes do Start', gatedStatus.every((x) => x.endsWith('=402')), gatedStatus.join(' '));
   ok('1-cadastro', 'servidor: conta e cobrança continuam acessíveis', (await A('GET', '/auth/me', null, T)).s === 200 && (await A('GET', '/billing/subscription', null, T)).s === 200);
   ok('1-cadastro', 'servidor: 8 módulos de IA fechados', (await unlockedSet(T)).length === 0);
   const before = await aiCalls();
@@ -99,27 +99,24 @@ const same = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].s
     await page.waitForURL(/__preview__\/checkout/, { timeout: 15000 });
     const a = (await page.textContent('[data-testid=fake-amount]')).trim();
     ok('checkout', `valor na página de pagamento: ${a}`, expectRe.test(a));
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/checkout-${testid}.png` });
     await page.click('[data-testid=fake-pay]');
     await page.waitForURL(/checkout=success/, { timeout: 30000, waitUntil: 'commit' });
     await page.waitForSelector(`[data-testid=${doneTestid}]`, { timeout: 30000 });
   };
-  await page.goto(BASE + '/planos'); await page.waitForSelector('[data-testid=request-start]');
-  await page.click('[data-testid=request-start]'); await page.waitForURL(/__preview__\/checkout/);
-  await shot('2a-checkout-start', false);
-  await page.goBack({ waitUntil: 'commit' });
   await pay('request-start', /15,90\s*EUR/, 'current-start');
   await shot('2b-planos-start-ativo');
   let ent = (await A('GET', '/billing/entitlements', null, T)).b;
   ok('2-start', 'Start ativado: plano start, sem fim, sem renovação automática', ent.plan === 'start' && ent.activated && !ent.period_end && ent.auto_renew === false);
   ok('2-start', 'IA: 0 módulos abertos (só gestão manual)', (await unlockedSet(T)).length === 0);
-  const mg = []; for (const [m, p, b] of [['GET', '/budgets'], ['GET', '/clients'], ['GET', '/dashboard/overview'], ['GET', '/expenses'], ['GET', '/materials'], ['GET', '/employees']]) mg.push(`${m} ${p}=${(await A(m, p, b, T)).s}`);
+  const mg = []; for (const [m, p, b] of [['GET', '/budgets'], ['GET', '/clients'], ['GET', '/dashboard/overview'], ['GET', '/expenses'], ['GET', '/materials'], ['GET', '/payroll/employees'], ['GET', '/payroll/attendance']]) mg.push(`${m} ${p}=${(await A(m, p, b, T)).s}`);
   ok('2-start', 'servidor: gestão manual responde (200) depois do Start', mg.every((x) => x.endsWith('=200')), mg.join(' '));
   const bud = await A('POST', '/budgets', { title: 'Orçamento Manual Aceitação', client_name: 'Cliente Fictício', client_phone: '910000000', items: [{ category: 'Cabos', name: 'Cabo 3x2.5', unit: 'm', quantity: 20, unit_cost: 1.5, margin: 0.6 }] }, T);
   ok('2-start', 'criar orçamento manual no Start', bud.s === 200, bud.s); const BID = bud.b && bud.b.id;
   await page.goto(BASE + '/'); await page.waitForSelector('[data-testid=dashboard-page]', { timeout: 10000 });
   ok('2-start', 'UI: Dashboard abre depois do Start', true); await shot('2c-dashboard-start');
-  await page.goto(BASE + '/contabilista'); await page.waitForTimeout(1200);
-  ok('2-start', 'UI: Contabilista IA aparece bloqueado (cadeado), sem ação de IA', await vis('locked-contabilista_ia') || await vis('upsell-modal') || /\/planos/.test(page.url()), page.url().replace(BASE, ''));
+  await page.goto(BASE + '/contabilista'); await page.waitForSelector('[data-testid=contabilista-page]'); await page.click('[data-testid=tab-chat]'); await page.waitForTimeout(600);
+  ok('2-start', 'UI: Contabilista IA (separador Chat) mostra cadeado, sem campo de conversa', await vis('locked-contabilista_ia'));
   await shot('2d-ia-bloqueada-no-start');
   await page.goto(BASE + '/planos'); await page.waitForSelector('[data-testid=planos-page]');
   ok('2-start', 'Pro/Complete passam a ter botão «Comprar»', await vis('request-pro') && await vis('request-complete') && !(await vis('locked-pro')) && !(await vis('locked-complete')));
@@ -140,10 +137,10 @@ const same = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].s
   ok('3-pro', 'IA: CFO, Análise Bancária, Importações continuam fechados', ['cfo_ia', 'analise_bancaria_ia', 'importacao_propostas_ia', 'importacao_faturas_stock_ia'].every((k) => !u4.includes(k)));
   ok('3-pro', 'só o fornecedor de teste foi chamado (houve chamadas só dos 4 módulos)', (await aiCalls()) > callsStart);
   ok('3-pro', 'checkouts: Start 15,90 + Pro 14,90 (Start não cobrado outra vez)', JSON.stringify((await checkouts(CID)).map((c) => [c.plan, c.amount_cents])) === JSON.stringify([['start', 1590], ['pro', 1490]]));
-  await page.goto(BASE + '/contabilista'); await page.waitForTimeout(1200);
-  ok('3-pro', 'UI: Contabilista IA acessível (sem cadeado)', !(await vis('locked-contabilista_ia')) && /contabilista/.test(page.url()));
-  await page.goto(BASE + '/cfo-virtual'); await page.waitForTimeout(1200);
-  ok('3-pro', 'UI: CFO IA continua com cadeado/upsell no Pro', await vis('locked-cfo_ia') || await vis('upsell-modal') || /\/planos/.test(page.url()), page.url().replace(BASE, ''));
+  await page.goto(BASE + '/contabilista'); await page.waitForSelector('[data-testid=contabilista-page]'); await page.click('[data-testid=tab-chat]'); await page.waitForTimeout(600);
+  ok('3-pro', 'UI: Contabilista IA (Chat) sem cadeado no Pro', !(await vis('locked-contabilista_ia')));
+  await page.goto(BASE + '/cfo-virtual'); await page.waitForSelector('[data-testid=run-cfo-analysis]');
+  ok('3-pro', 'UI: CFO IA continua com cadeado 🔒 no Pro', /🔒/.test(await page.textContent('[data-testid=run-cfo-analysis]')));
   await shot('3b-cfo-bloqueado-no-pro');
 
   // ── Etapa 4: expira o Pro → volta ao Start com dados preservados ──────────
@@ -170,8 +167,9 @@ const same = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].s
   const u8 = await unlockedSet(T);
   ok('5-complete', 'IA: os 8 módulos abertos', same(u8, ALL8), u8.join());
   ok('5-complete', 'checkouts: Start 15,90 + Pro 14,90 + Complete 29,90 (Start 1 só vez)', JSON.stringify((await checkouts(CID)).map((c) => [c.plan, c.amount_cents])) === JSON.stringify([['start', 1590], ['pro', 1490], ['complete', 2990]]));
-  await page.goto(BASE + '/cfo-virtual'); await page.waitForTimeout(1200);
-  ok('5-complete', 'UI: CFO IA acessível no Complete', !(await vis('locked-cfo_ia')) && /cfo-virtual/.test(page.url()));
+  await page.goto(BASE + '/cfo-virtual'); await page.waitForSelector('[data-testid=run-cfo-analysis]');
+  ok('5-complete', 'UI: CFO IA sem cadeado no Complete', !/🔒/.test(await page.textContent('[data-testid=run-cfo-analysis]')));
+  await shot('5b-cfo-desbloqueado');
 
   // ── Etapa 6: expira o Complete → Start ────────────────────────────────────
   await fetch(`${BASE}/__preview__/expire/${CID}`, { method: 'POST' });
