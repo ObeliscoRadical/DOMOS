@@ -5,6 +5,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import QRCode from 'qrcode';
 import { getPdfBranding } from './pdfBranding';
+import { isLabourItem, formatUnit } from './itemKind';
 
 /**
  * Gera o PDF da checklist de material.
@@ -86,7 +87,7 @@ export async function generateChecklistPDF(budget, settings, logoBase64, opts = 
       code,
       title: budget.title || '',
       client: budget.client_name || '',
-      url: `${(settings?.website || 'https://obeliscoradical.pt')}/p/${budget.id || ''}`,
+      url: settings?.website ? `${settings.website}/p/${budget.id || ''}` : '',
     });
     const qrDataUrl = await QRCode.toDataURL(qrPayload, { width: 200, margin: 1, color: { dark: '#000000', light: '#FFFFFF' } });
     doc.addImage(qrDataUrl, 'PNG', qrX, qrY, qrSize, qrSize);
@@ -140,13 +141,14 @@ export async function generateChecklistPDF(budget, settings, logoBase64, opts = 
   y += 5;
 
   // ============ TABELA DE ITENS ============
-  const items = (budget.items || []).filter(it => (it.name || '').trim());
+  // só material físico: mão de obra/serviços não entram na separação de material
+  const items = (budget.items || []).filter(it => (it.name || '').trim() && !isLabourItem(it));
 
   const tableHead = [['✓', 'QTD', 'UN', 'DESCRIÇÃO DO MATERIAL', 'MARCA / MODELO', 'OBSERVAÇÕES']];
   const tableBody = items.map(it => [
     '',                                              // checkbox draw later
     String(it.quantity || ''),
-    (it.unit || 'un').toUpperCase(),
+    formatUnit(it.unit),
     it.name || '',
     it.brand || it.model || it.category || '',
     it.observations || it.notes || '',
@@ -298,13 +300,12 @@ export async function generateChecklistPDF(budget, settings, logoBase64, opts = 
   doc.setTextColor(...WHITE);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
-  const phone = settings?.phone || '911 132 401';
-  const insta = settings?.instagram || '@obeliscoradical';
-  const site = settings?.website || 'obeliscoradical.pt';
-  doc.text(
-    `WhatsApp ${phone}    •    Instagram ${insta}    •    ${site}`,
-    pageW / 2, footerY + 13, { align: 'center' }
-  );
+  const contact = [
+    settings?.phone && `WhatsApp ${settings.phone}`,
+    settings?.instagram && `Instagram ${settings.instagram}`,
+    settings?.website,
+  ].filter(Boolean).join('    •    ');
+  if (contact) doc.text(contact, pageW / 2, footerY + 13, { align: 'center' });
 
   // ============ NOME FICHEIRO + ABRIR ============
   const safe = (s) => (s || '').toString().replace(/[^a-z0-9_-]+/gi, '_').slice(0, 40);

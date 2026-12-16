@@ -73,7 +73,7 @@ async function generatePDF(proposal, settings, logoBase64) {
 
   // Company text
   const companyName = settings?.company_info?.name || settings?.company_name || 'DOMOS';
-  const companySubtitle = settings?.company_info?.subtitle || 'Instalações & Serviços';
+  const companySubtitle = settings?.company_info?.subtitle || '';
   const companyContact = settings?.company_info?.phone || settings?.company_info?.email ? `${settings?.company_info?.phone || ''} | ${settings?.company_info?.email || ''}`.trim().replace(/^\||\|$/g, '').trim() : '';
   const companyAddress = settings?.company_info?.address || settings?.company_info?.website || '';
 
@@ -152,7 +152,7 @@ async function generatePDF(proposal, settings, logoBase64) {
     }
     return [
       item.name || '-',
-      (item.quantity || 0).toString(),
+      `${item.quantity || 0}${item.unit ? ' ' + item.unit : ''}`,
       formatEuro(pvpUnit),
       formatEuro(pvpTotal),
     ];
@@ -168,7 +168,7 @@ async function generatePDF(proposal, settings, logoBase64) {
     alternateRowStyles: { fillColor: [248, 248, 248] },
     columnStyles: {
       0: { cellWidth: 'auto' },
-      1: { cellWidth: 20, halign: 'center' },
+      1: { cellWidth: 26, halign: 'center' },
       2: { cellWidth: 30, halign: 'right' },
       3: { cellWidth: 30, halign: 'right', fontStyle: 'bold' },
     },
@@ -432,7 +432,7 @@ export default function PropostasPage() {
       payment_split: '50% no início dos trabalhos, 50% na conclusao',
       validity_days: 30,
       warranty_text: 'Garantia de 2 anos sobre mão de obra e materiais fornecidos',
-      conditions: ['Valores em EUR, IVA NAO incluído (a acrescer a taxa legal em vigor)', 'Deslocacao incluida na zona da Grande Lisboa', 'Material e mão de obra incluidos'],
+      conditions: ['Valores em EUR, IVA NAO incluído (a acrescer a taxa legal em vigor)', 'Material e mão de obra incluidos'],
       notes: '',
     });
     setSettingsOpen(true);
@@ -555,7 +555,6 @@ export default function PropostasPage() {
 
   const DEFAULT_CONDITIONS = [
     'Valores em EUR com IVA incluído',
-    'Deslocacao incluida na zona da Grande Lisboa',
     'Material e mão de obra incluidos',
     'Alteracoes ao orçamento podem afetar o valor final',
     'Trabalhos executados por tecnicos certificados',
@@ -564,7 +563,7 @@ export default function PropostasPage() {
 
   return (
     <div data-testid="propostas-page" className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-4xl font-black uppercase tracking-tight text-white sm:text-5xl">Propostas</h1>
           <p className="text-zinc-400 mt-1 font-medium">Visualize, exporte e envie propostas</p>

@@ -4,12 +4,12 @@ import { ReconcileExpensesButton } from '../ReconcileExpensesButton';
 
 export const ExpensesToolbar = ({ month, year, category, type, onRefresh, loading, onNew, onCategorize, categorizing, aiLocked }) => {
   return (
-    <div className="flex items-center justify-between">
+    <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
       <div>
         <h1 className="text-4xl font-black uppercase tracking-tight text-white sm:text-5xl">Despesas</h1>
         <p className="text-zinc-400 mt-1 font-medium">Controlo de custos mensais; leitura de faturas por IA com o módulo «Despesas com IA»</p>
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <ReconcileExpensesButton
           month={month}
           year={year}

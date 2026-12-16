@@ -546,6 +546,58 @@ INDUSTRY_PROFILES: Dict[str, Dict[str, Any]] = {
         "ai_rules": "Setor Manutenção Técnica PT: Foco em cumprimento de SLA, distinção entre ações preventivas e corretivas, gestão de tempos de resposta e relatório técnico detalhado com fotografias antes/depois.",
     },
 
+    "pintura": {
+        "id": "pintura",
+        "name": "Pintura / Remodelação",
+        "icon": "Paintbrush",
+        "description": "Pintura de interiores e fachadas, estuques, revestimentos e pequenas remodelações.",
+        "badge_color": "zinc",
+        "exclusive_catalog": True,   # não mistura o catálogo elétrico no orçamento
+        "terms": {
+            "asset_singular": "Divisão / Fachada",
+            "asset_plural": "Divisões & Fachadas",
+            "service_singular": "Trabalho de Pintura",
+            "service_plural": "Trabalhos de Pintura",
+            "technician_title": "Pintor",
+            "inspection_term": "Vistoria / Auto de Receção",
+            "preventive_title": "Manutenção de Pinturas",
+        },
+        "categories": [
+            {"id": "tintas_primarios", "name": "Tintas & Primários", "kind": "material", "items": [
+                {"name": "Tinta plástica interior (balde 15L)", "unit": "un"},
+                {"name": "Tinta para fachada / exterior (balde 15L)", "unit": "un"},
+                {"name": "Primário / isolante", "unit": "un"},
+                {"name": "Esmalte para madeira e metal", "unit": "un"},
+            ]},
+            {"id": "preparacao_acessorios", "name": "Preparação & Acessórios", "kind": "material", "items": [
+                {"name": "Massa de reparação / estuque", "unit": "kg"},
+                {"name": "Fita de pintor", "unit": "un"},
+                {"name": "Rolos, trinchas e tabuleiros", "unit": "un"},
+                {"name": "Lixa e consumíveis", "unit": "un"},
+            ]},
+            {"id": "mao_obra_pintura", "name": "Mão de Obra – Pintura", "kind": "mao_de_obra", "items": [
+                {"name": "Pintura de paredes e tetos (2 demãos)", "unit": "m²"},
+                {"name": "Pintura de fachada", "unit": "m²"},
+                {"name": "Preparação de superfícies", "unit": "m²"},
+                {"name": "Montagem de andaimes / acessos", "unit": "dia"},
+            ]},
+        ],
+        "service_types": [
+            {"value": "pintura_interior", "label": "Pintura Interior", "color": "blue"},
+            {"value": "pintura_exterior", "label": "Pintura Exterior / Fachada", "color": "orange"},
+            {"value": "reparacao_superficies", "label": "Reparação de Superfícies", "color": "green"},
+            {"value": "visita_diagnostico", "label": "Visita / Medições", "color": "purple"},
+        ],
+        "labor_types": [
+            {"type": "pintor", "description": "Pintor", "cost_hour": 10.0, "sell_hour": 20.0},
+        ],
+        "productivity_items": [],
+        "preventive_checklists": [
+            "Inspeção visual de fissuras, humidade e descasque",
+            "Retoques e limpeza do local",
+        ],
+        "ai_rules": "Pintura e remodelação: orce áreas (m²), demãos, preparação de superfícies e mão de obra separadamente do material.",
+    },
     "outra": {
         "id": "outra",
         "name": "Outra / Serviços Gerais",

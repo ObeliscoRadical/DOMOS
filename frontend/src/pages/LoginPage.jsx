@@ -283,6 +283,7 @@ export default function LoginPage() {
                       { id: 'canalizacao', label: 'Canalização', icon: '💧' },
                       { id: 'solar', label: 'Solar / Fotov.', icon: '☀️' },
                       { id: 'manutencao', label: 'Manutenção', icon: '🔧' },
+                      { id: 'pintura', label: 'Pintura / Remodelação', icon: '🎨' },
                       { id: 'outra', label: 'Outra / Geral', icon: '📋' },
                     ].map(act => {
                       const isSelected = (registerForm.activities || []).includes(act.id);

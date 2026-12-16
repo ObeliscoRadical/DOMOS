@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Badge } from '@/components/ui/badge';
 import { Plus, Trash2, Pencil, FileText, Calculator, Search, Loader2, ChevronDown, Download, Upload, Copy, History, ClipboardCheck, Printer, Truck } from 'lucide-react';
 import { generateChecklistPDF } from '../lib/checklistPdf';
+import { inferItemKind } from '../lib/itemKind';
 import { useEntitlements } from '../contexts/EntitlementsContext';
 import SupplierRequestDialog from '../components/SupplierRequestDialog';
 import { toast } from 'sonner';
@@ -16,7 +17,7 @@ import { toast } from 'sonner';
 const formatEuro = (v) => new Intl.NumberFormat('pt-PT', { style: 'currency', currency: 'EUR' }).format(v || 0);
 
 let itemIdCounter = 0;
-const createItem = () => ({ _key: `item-${++itemIdCounter}`, category: '', name: '', quantity: 1, unit_cost: 0, margin: 0.6, discount_type: 'percentage', discount_value: 0 });
+const createItem = () => ({ _key: `item-${++itemIdCounter}`, category: '', name: '', unit: 'un', kind: 'material', quantity: 1, unit_cost: 0, margin: 0.6, discount_type: 'percentage', discount_value: 0 });
 
 const PAYMENT_METHODS_OPTIONS = ['Transferência Bancaria', 'MB Way', 'Multibanco', 'Cartão de Crédito/Débito', 'Numerario', 'Cheque'];
 const PAYMENT_SPLIT_OPTIONS = [
@@ -156,7 +157,7 @@ export default function OrcamentosPage() {
     setTitle(budget.title);
     setClientName(budget.client_name);
     setClientPhone(budget.client_phone || '');
-    setItems(budget.items?.length > 0 ? budget.items.map(i => ({ discount_type: 'percentage', discount_value: 0, ...i, _key: `item-${++itemIdCounter}` })) : [createItem()]);
+    setItems(budget.items?.length > 0 ? budget.items.map(i => ({ discount_type: 'percentage', discount_value: 0, unit: i.unit || 'un', kind: i.kind || inferItemKind(i), ...i, _key: `item-${++itemIdCounter}` })) : [createItem()]);
     setDiscountType(budget.discount_type || 'percentage');
     setDiscountValue(budget.discount_value || 0);
     setPaymentMethods(budget.payment_methods || []);
@@ -170,7 +171,7 @@ export default function OrcamentosPage() {
 
   const updateItem = (idx, field, value) => {
     const next = [...items];
-    const stringFields = ['category', 'name', 'discount_type', 'unit'];
+    const stringFields = ['category', 'name', 'discount_type', 'unit', 'kind'];
     next[idx] = { ...next[idx], [field]: stringFields.includes(field) ? value : (parseFloat(value) || 0) };
     setItems(next);
   };
@@ -178,7 +179,8 @@ export default function OrcamentosPage() {
   const handleCategoryChange = (idx, categoryId) => {
     const next = [...items];
     const cat = categories.find(c => c.id === categoryId);
-    next[idx] = { ...next[idx], category: cat ? cat.name : categoryId, name: '' };
+    const catName = cat ? cat.name : categoryId;
+    next[idx] = { ...next[idx], category: catName, name: '', kind: cat?.kind || inferItemKind({ category: catName }) };
     setItems(next);
   };
 
@@ -190,7 +192,8 @@ export default function OrcamentosPage() {
       return;
     }
     const next = [...items];
-    next[idx] = { ...next[idx], name: itemName, _customName: false };
+    const picked = getCategoryItems(next[idx].category).find(ci => ci.name === itemName);
+    next[idx] = { ...next[idx], name: itemName, _customName: false, ...(picked?.unit ? { unit: picked.unit } : {}) };
     setItems(next);
     // Estimativa de preço por IA ao escolher o item: só com «Orçamentos com base em IA» (nunca no Start)
     if (itemName && aiPrices) {
@@ -409,12 +412,12 @@ export default function OrcamentosPage() {
 
   return (
     <div data-testid="orçamentos-page" className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-4xl font-black uppercase tracking-tight text-white sm:text-5xl">Orçamentos</h1>
           <p className="text-zinc-400 mt-1 font-medium">Gere e calcule os seus orçamentos</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <label className="cursor-pointer">
             <input type="file" accept=".xlsx,.xls" onChange={handleImportExcel} className="hidden" />
             <span className="inline-flex items-center gap-2 px-4 py-2 bg-zinc-800 text-zinc-300 hover:bg-zinc-700 rounded-full font-medium text-sm transition">
@@ -476,7 +479,7 @@ export default function OrcamentosPage() {
       )}
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="bg-zinc-950 border-zinc-800 rounded-3xl max-w-6xl max-h-[90vh] overflow-y-auto">
+        <DialogContent className="bg-zinc-950 border-zinc-800 rounded-3xl max-w-6xl max-h-[90vh] overflow-y-auto overflow-x-hidden p-4 sm:p-6 [&>*]:min-w-0">
           <DialogHeader>
             <DialogTitle className="text-2xl font-black uppercase tracking-tight text-white">
               {editingBudget ? 'Editar Orçamento' : 'Novo Orçamento'}
@@ -534,12 +537,12 @@ export default function OrcamentosPage() {
             </div>
 
             <div>
-              <div className="flex items-center justify-between mb-3">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-3">
                 <div>
                   <Label className="text-zinc-300 text-base font-semibold">Itens do Orçamento</Label>
                   <p className="text-xs text-zinc-500 mt-0.5">Selecione categoria e item, ou escreva livremente. Introduza o custo à mão ou, com o módulo «Orçamentos com base em IA», peça uma estimativa (não são preços de lojas ou fornecedores).</p>
                 </div>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <Button
                     data-testid="search-all-prices-btn"
                     onClick={searchAllPrices}
@@ -649,12 +652,25 @@ export default function OrcamentosPage() {
                           )}
                         </div>
                       </div>
-                      <div className="grid grid-cols-[70px_1fr_70px_90px_90px_100px_30px] gap-2 items-end">
+                      <div className="grid grid-cols-2 gap-2 mb-2">
+                        <div>
+                          <label className="text-xs text-zinc-500 mb-1 block">Unidade</label>
+                          <Input data-testid={`item-unit-${idx}`} value={item.unit || ''} onChange={e => updateItem(idx, 'unit', e.target.value)} placeholder="un, m², m, kg, dia…" className="bg-zinc-900 border-zinc-700 text-white rounded-lg h-9 text-sm" />
+                        </div>
+                        <div>
+                          <label className="text-xs text-zinc-500 mb-1 block">Tipo</label>
+                          <select data-testid={`item-kind-${idx}`} value={item.kind || 'material'} onChange={e => updateItem(idx, 'kind', e.target.value)} className="w-full h-9 rounded-lg border border-zinc-700 bg-zinc-900 px-2 text-sm text-white">
+                            <option value="material">Material</option>
+                            <option value="mao_de_obra">Mão de obra / serviço</option>
+                          </select>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-3 sm:grid-cols-[70px_1fr_70px_90px_90px_100px_30px] gap-2 items-end">
                         <div>
                           <label className="text-xs text-zinc-500 mb-1 block">Qtd</label>
                           <Input data-testid={`item-qty-${idx}`} type="number" min="0" value={item.quantity} onChange={e => updateItem(idx, 'quantity', e.target.value)} className="bg-zinc-900 border-zinc-700 text-white rounded-lg h-9 text-sm" />
                         </div>
-                        <div>
+                        <div className="col-span-2 sm:col-span-1">
                           <label className="text-xs text-zinc-500 mb-1 block">Custo Unitario (EUR)</label>
                           <div className="flex gap-1">
                             <Input type="number" min="0" step="0.01" value={item.unit_cost} onChange={e => updateItem(idx, 'unit_cost', e.target.value)} className="bg-zinc-900 border-zinc-700 text-white rounded-lg h-9 text-sm flex-1" />

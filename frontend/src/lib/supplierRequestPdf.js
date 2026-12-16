@@ -217,13 +217,8 @@ export async function generateSupplierRequestPDF(budget, items, extras, settings
   doc.setTextColor(...WHITE);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
-  const phone = settings?.phone || '911 132 401';
-  const email = settings?.email || 'geral@obeliscoradical.pt';
-  const site = settings?.website || 'obeliscoradical.pt';
-  doc.text(
-    `${phone}    •    ${email}    •    ${site}`,
-    pageW / 2, footerY + 13, { align: 'center' }
-  );
+  const contact = [settings?.phone || settings?.company_info?.phone, settings?.email || settings?.company_info?.email, settings?.website || settings?.company_info?.website].filter(Boolean).join('    •    ');
+  if (contact) doc.text(contact, pageW / 2, footerY + 13, { align: 'center' });
 
   // ============ SAVE / PRINT ============
   const safe = (s) => (s || '').toString().replace(/[^a-z0-9_-]+/gi, '_').slice(0, 40);

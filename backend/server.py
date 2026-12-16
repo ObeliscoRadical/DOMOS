@@ -264,6 +264,7 @@ class BudgetItemModel(BaseModel):
     category: str = ""
     name: str = ""
     unit: str = ""
+    kind: str = ""   # "material" | "mao_de_obra" ("" = inferir pela categoria)
     quantity: float = 1
     unit_cost: float = 0
     margin: float = 0.6
@@ -608,6 +609,23 @@ async def delete_budget(budget_id: str, user=Depends(get_current_user)):
 
 # --- Proposal Endpoints ---
 
+_ELECTRIC_ACTIVITIES = {"eletricidade", "ited"}
+
+
+async def _company_activities(user) -> list:
+    company_id = user.get("company_id")
+    company = await raw_db.companies.find_one({"id": company_id}, {"_id": 0}) if company_id else None
+    return (company or {}).get("activities") or ["eletricidade"]
+
+
+async def _proposal_description_for(user) -> str:
+    """Texto da proposta conforme a atividade real da empresa (elétrico mantém o texto histórico)."""
+    acts = {a.lower().strip() for a in await _company_activities(user) if a}
+    if acts & _ELECTRIC_ACTIVITIES:
+        return "Proposta de serviços elétricos e de telecomunicações. Garantia de 2 anos sobre mão de obra e materiais fornecidos. Valores em euros, IVA não incluído."
+    return "Proposta de serviços. Garantia de 2 anos sobre mão de obra e materiais fornecidos. Valores em euros, IVA não incluído."
+
+
 @api_router.post("/budgets/{budget_id}/generate-proposals")
 async def generate_proposals(budget_id: str, user=Depends(get_current_user)):
     budget = await db.budgets.find_one({"id": budget_id}, {"_id": 0})
@@ -623,7 +641,7 @@ async def generate_proposals(budget_id: str, user=Depends(get_current_user)):
         {"tier": "profissional", "label": "Profissional", "multiplier": 1.15},
         {"tier": "premium", "label": "Premium", "multiplier": 1.30},
     ]
-    client_description = "Proposta de serviços elétricos e de telecomunicações. Garantia de 2 anos sobre mão de obra e materiais fornecidos. Valores em euros, IVA não incluído."
+    client_description = await _proposal_description_for(user)
 
     proposals = []
     for t in tiers:
@@ -2753,12 +2771,27 @@ DEFAULT_PROPOSAL_SETTINGS = {
     "notes": "",
 }
 
+_REGIONAL_CONDITION = "Deslocacao incluida na zona da Grande Lisboa"
+
+
 @api_router.get("/proposal-settings")
 async def get_proposal_settings(user=Depends(get_current_user)):
+    """Definições de proposta + dados REAIS da empresa ativa (nome, contactos) para PDFs.
+    Sem contactos/branding de terceiros: se a empresa não os preencheu, vão vazios."""
+    company_id = user.get("company_id")
+    company = await raw_db.companies.find_one({"id": company_id}, {"_id": 0}) if company_id else None
     settings = await db.proposal_settings.find_one({}, {"_id": 0})
     if not settings:
-        return DEFAULT_PROPOSAL_SETTINGS
-    return settings
+        settings = {**DEFAULT_PROPOSAL_SETTINGS, "conditions": list(DEFAULT_PROPOSAL_SETTINGS["conditions"])}
+        if not (company or {}).get("is_default"):
+            # condição regional da empresa-base: não se impõe a outras empresas
+            settings["conditions"] = [c for c in settings["conditions"] if c != _REGIONAL_CONDITION]
+    c = company or {}
+    info = {k: (c.get(k) or "") for k in ("name", "subtitle", "phone", "email", "website", "address", "nif")}
+    if not info["subtitle"] and ({a.lower().strip() for a in (c.get("activities") or ["eletricidade"]) if a} & _ELECTRIC_ACTIVITIES):
+        info["subtitle"] = "Instalações & Serviços"   # texto histórico da experiência elétrica
+    return {**settings, "company_info": info,
+            "phone": info["phone"], "website": info["website"], "instagram": c.get("instagram") or ""}
 
 @api_router.put("/proposal-settings")
 async def update_proposal_settings(input: ProposalSettingsUpdate, user=Depends(get_current_user)):
@@ -2787,14 +2820,19 @@ async def get_categories(user=Depends(get_current_user)):
 
     # Base list: if eletricidade is active or profile has categories, use profile categories + static catalog
     profile_cats = profile.get("categories", [])
+    from industry_profiles import INDUSTRY_PROFILES as _IP
+    _valid = [a.lower().strip() for a in activities if a and a.lower().strip() in _IP]
+    # perfis «exclusivos» (ex.: pintura) não misturam o catálogo elétrico no orçamento
+    _exclusive = bool(_valid) and all(_IP[a].get("exclusive_catalog") for a in _valid)
     if profile_cats:
         result = copy.deepcopy(profile_cats)
-        # Also include any default catalog categories not in profile_cats
-        seen_cat_names = {c["name"].lower().strip() for c in result}
-        for c in CATEGORIES_CATALOG:
-            if c["name"].lower().strip() not in seen_cat_names:
-                result.append(copy.deepcopy(c))
-                seen_cat_names.add(c["name"].lower().strip())
+        if not _exclusive:
+            # Also include any default catalog categories not in profile_cats
+            seen_cat_names = {c["name"].lower().strip() for c in result}
+            for c in CATEGORIES_CATALOG:
+                if c["name"].lower().strip() not in seen_cat_names:
+                    result.append(copy.deepcopy(c))
+                    seen_cat_names.add(c["name"].lower().strip())
     else:
         result = copy.deepcopy(CATEGORIES_CATALOG)
 

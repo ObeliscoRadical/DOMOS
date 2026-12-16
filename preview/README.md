@@ -44,3 +44,6 @@ BASE=http://127.0.0.1:8001 node acceptance-failures.js              # 20: falhas
 
 ### Endpoints de falha (prova positiva)
 `/__preview__/stripe-fail?retrieve=&expire=&create=&list=&list_empty=&replay=`, `checkout/{sid}/set-status?status=expired|…`, `company/{id}/age-attempt` (envelhece 48 h **sem** prova: não liberta nada). `acceptance-failures.js` cobre A–I (resposta perdida, nunca chegou, 5xx, rejeição, reinício, pago sem retorno, extras, atraso+falha de consulta, listagem vazia).
+
+### Perfis de empresa (acceptance-profiles.js)
+`node acceptance-profiles.js pintura|eletrica` regista uma empresa fictícia nova (atividade «Pintura / Remodelação» ou «Eletricidade»), ativa o Start simulado, cria orçamento (catálogo, unidade, tipo material/mão de obra), propostas e PDFs (verificados com `pdftotext`), agenda, despesa e repete o essencial num iPhone 13 emulado (sem scroll horizontal, botões e formulários dentro do ecrã). Requer `pdftotext` (poppler).

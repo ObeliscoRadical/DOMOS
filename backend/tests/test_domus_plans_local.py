@@ -1485,3 +1485,48 @@ def test_adopted_session_id_is_never_forgotten_by_later_failures(client, owner, 
     lk = _lock_of(c)
     assert lk["session_id"] == sid and lk["state"] == "uncertain"                       # session_id nunca apagado
     assert len(FAKE_STRIPE["sessions"]) == 1
+
+
+# ───────────────────────── Correções do QA «Pinturas Horizonte» ─────────────────────────
+
+def _register_activity(client, tag, activities):
+    email = f"{tag}-{uuid.uuid4().hex[:6]}@example.test"
+    r = client.post("/api/auth/register", json={"name": "Resp Fictício", "email": email, "password": "segredo123",
+                                                  "company_name": f"Empresa {tag} QA", "activities": activities})
+    assert r.status_code == 200, r.text
+    client.cookies.clear()
+    d = r.json()
+    return {"company_id": d["company_id"], "headers": _auth(d["access_token"]), "name": f"Empresa {tag} QA"}
+
+
+def _with_start(client, owner, c):
+    assert activate(client, owner, c["company_id"], "start").status_code == 200
+    return c
+
+
+def test_painting_company_gets_neutral_catalog_texts_and_real_company_data(client, owner):
+    pint = _with_start(client, owner, _register_activity(client, "pint", ["pintura"]))
+    elet = _with_start(client, owner, _register_activity(client, "elet", ["eletricidade"]))
+    # catálogo: pintura não mistura categorias elétricas; elétrico mantém-nas
+    cp = [x["name"] for x in client.get("/api/categories", headers=pint["headers"]).json()]
+    ce = [x["name"] for x in client.get("/api/categories", headers=elet["headers"]).json()]
+    assert "Tintas & Primários" in cp and not any("Cabos" in n or "Quadros" in n for n in cp)
+    assert any("Quadros" in n for n in ce) and "Tintas & Primários" not in ce
+    # definições de proposta: nome real da empresa, sem contactos de terceiros, sem condição regional da empresa-base
+    sp = client.get("/api/proposal-settings", headers=pint["headers"]).json()
+    assert sp["company_info"]["name"] == pint["name"]
+    assert sp["company_info"]["phone"] == "" and sp["phone"] == "" and sp["website"] == ""
+    assert not any("obelisco" in str(v).lower() for v in sp["company_info"].values())
+    assert not any("Grande Lisboa" in c for c in sp["conditions"])
+    assert sp["company_info"]["subtitle"] == ""
+    se = client.get("/api/proposal-settings", headers=elet["headers"]).json()
+    assert se["company_info"]["subtitle"] == "Instalações & Serviços"      # experiência elétrica preservada
+    # texto da proposta por atividade
+    for c, electric in ((pint, False), (elet, True)):
+        b = client.post("/api/budgets", json={"title": "Obra", "client_name": "Cliente Fictício", "payment_methods": ["Numerário"], "payment_split": "100%",
+                        "items": [{"category": "x", "name": "y", "unit": "m²", "kind": "mao_de_obra", "quantity": 3, "unit_cost": 10, "margin": 0.5}]}, headers=c["headers"])
+        assert b.status_code == 200, b.text
+        assert b.json()["items"][0]["kind"] == "mao_de_obra" and b.json()["items"][0]["unit"] == "m²"
+        props = client.post(f"/api/budgets/{b.json()['id']}/generate-proposals", headers=c["headers"]).json()
+        assert ("elétricos e de telecomunicações" in props[0]["description"]) is electric
+        assert props[0]["items"][0]["unit"] == "m²"

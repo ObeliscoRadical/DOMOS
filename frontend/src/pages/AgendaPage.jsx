@@ -151,8 +151,8 @@ export default function AgendaPage() {
         await api.put(`/appointments/${editingId}`, form);
         toast.success('Agendamento actualizado');
       } else {
-        await api.post('/appointments', form);
-        toast.success('Agendamento criado + evento Google Calendar');
+        const { data: created } = await api.post('/appointments', form);
+        toast.success(created?.gcal_event_id ? 'Agendamento criado + evento Google Calendar' : 'Agendamento criado');
       }
       setDialogOpen(false);
       setCalendarCheck(null);

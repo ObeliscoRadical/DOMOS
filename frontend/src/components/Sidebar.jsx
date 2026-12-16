@@ -54,7 +54,7 @@ const salariosItems = [
 ];
 
 const adminItems = [
-  { path: '/superadmin', label: 'Painel Master (SaaS)', icon: Crown, mod: 'configuracoes' },
+  { path: '/superadmin', label: 'Painel Master (SaaS)', icon: Crown, mod: 'configuracoes', superadminOnly: true },
   { path: '/planos', label: 'Planos & Subscrição', icon: CreditCard, mod: 'configuracoes' },
   { path: '/materiais', label: 'Materiais & Stock', icon: Package, mod: 'materiais' },
   { path: '/mao-de-obra', label: 'Mão de Obra', icon: Users, mod: 'materiais' },
@@ -110,7 +110,7 @@ export default function Sidebar({ open = false }) {
         {/* Industry & Country Profile Indicators */}
         <div className="mt-3 flex items-center gap-1.5 flex-wrap" data-testid="sidebar-industry-badges">
           <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-yellow-400/10 border border-yellow-400/30 text-yellow-400">
-            {isMultiService ? `⚡ Multi (${activities?.length || 1})` : `⚡ ${displayName}`}
+            {isMultiService ? `⚡ Multi (${activities?.length || 1})` : `${(activities || []).includes('pintura') ? '🎨' : '⚡'} ${displayName}`}
           </span>
           <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-zinc-800 border border-zinc-700 text-zinc-300 flex items-center gap-1" title={countryConfig?.name || country}>
             <span>{countryConfig?.flag || (country === 'BR' ? '🇧🇷' : country === 'ES' ? '🇪🇸' : '🇵🇹')}</span>
@@ -244,12 +244,12 @@ export default function Sidebar({ open = false }) {
           );
         })}
 
-        {adminItems.filter(it => canSee(user, it.mod)).length > 0 && (
+        {adminItems.filter(it => canSee(user, it.mod) && (!it.superadminOnly || user?.is_superadmin)).length > 0 && (
           <div className="pt-3 mt-3 border-t border-zinc-800">
             <p className="px-4 py-1 text-xs uppercase tracking-[0.2em] text-zinc-600 font-medium">Admin</p>
           </div>
         )}
-        {adminItems.filter(it => canSee(user, it.mod)).map(item => {
+        {adminItems.filter(it => canSee(user, it.mod) && (!it.superadminOnly || user?.is_superadmin)).map(item => {
           const isActive = location.pathname === item.path;
           const isLocked = item.feature && !canAccess(item.feature);
           return (

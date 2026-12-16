@@ -67,6 +67,15 @@ export const AVAILABLE_INDUSTRIES = [
     keywords: ['ativo', 'contrato', 'sla', 'preventiva', 'corretiva', 'ordem de trabalho'],
   },
   {
+    id: 'pintura',
+    name: 'Pintura / Remodelação',
+    icon: 'Paintbrush',
+    badgeColor: 'zinc',
+    badgeClass: 'bg-pink-500/10 border-pink-500/30 text-pink-300',
+    description: 'Pintura de interiores e fachadas, estuques, revestimentos e pequenas remodelações.',
+    keywords: ['pintura', 'tinta', 'estuque', 'fachada', 'primário', 'massa'],
+  },
+  {
     id: 'outra',
     name: 'Outra / Serviços Gerais',
     icon: 'Layers',
