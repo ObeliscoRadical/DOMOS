@@ -27,11 +27,17 @@ BASE=http://127.0.0.1:8001 node coverage.js                         # 83: telem�
 BASE=http://127.0.0.1:8001 PLAN=start node regression-dashboard.js   # regressão do Dashboard em branco
 BASE=http://127.0.0.1:8001 node acceptance-plans.js                 # 78: Start → Pro → expira → Complete → expira, Pro/Complete bloqueados antes do Start
 BASE=http://127.0.0.1:8001 node acceptance-payments.js              # 32: cobrança duplicada (retomar, simultâneo, cancelar, expirar, incerto)
+BASE=http://127.0.0.1:8001 node acceptance-failures.js              # 20: falhas de comunicação na criação da sessão (resposta perdida, 5xx, rejeição, reinício)
 ```
+**Corre os scripts um de cada vez, com ≥ 60 s entre eles (ou reinicia a prévia):** o login tem limitador (10 por minuto por IP) e vários scripts seguidos dão 401 em massa. Não é um defeito.
+
 `regression-dashboard.js` falha contra o build de produção `6dc9cb9` (RangeError) e passa no candidato.
 
 ## Simulações só da prévia (Stripe falso)
 - `POST /__preview__/checkout/<sid>/age` — faz a reserva da compra caducar já (simula passar os 30 min).
 - `POST /__preview__/stripe-fail?retrieve=true` (também `expire`, `create`) — o Stripe falso deixa de responder: estado **incerto**.
 - `POST /__preview__/checkout/<sid>/pay?force=1` — marca como paga uma sessão já fechada (pagamento que chega tarde).
+- `POST /__preview__/stripe-script?mode=lost_response|fail_before|server_error|reject|idem_conflict` — a PRÓXIMA criação de sessão corre mal assim (criada mas resposta perdida / nunca chegou / 5xx repetido / recusada / conflito).
+- `POST /__preview__/restart-state` — simula reinício do processo · `POST /__preview__/company/<id>/age-attempt` — faz passar o `expires_at` enviado ao Stripe.
+- `POST /__preview__/stripe-fail?list=true` — a procura de sessões do Stripe falso falha.
 - `GET /__preview__/checkouts` — sessões criadas (plano, valor, empresa, estado) para provar quantas foram abertas.
