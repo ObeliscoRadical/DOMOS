@@ -191,7 +191,7 @@ async def get_current_user(request: Request):
             raise HTTPException(status_code=401, detail="Utilizador não encontrado")
         from superadmin import is_superadmin_user
         company_context = await resolve_company_context(raw_db, user, preferred_company_id=get_requested_company_id(request))
-        return {
+        current = {
             "id": str(user["_id"]),
             "email": user["email"],
             "name": user["name"],
@@ -206,6 +206,19 @@ async def get_current_user(request: Request):
         raise HTTPException(status_code=401, detail="Token inválido")
     except Exception:
         raise HTTPException(status_code=401, detail="Erro de autenticação")
+    # Porta do Start: sem o pagamento único do Domus Start confirmado, a empresa só acede à conta
+    # e à área de cobrança. Nenhuma função do app (manual ou IA) responde antes disso.
+    if (not current["company_has_plan"] and not current["is_superadmin"]
+            and not request.url.path.startswith(START_GATE_OPEN_PREFIXES)
+            and not (request.method in ("GET", "POST") and request.url.path in START_GATE_OPEN_PATHS)):
+        raise HTTPException(status_code=402, detail="Ative primeiro o Domus Start (pagamento único de 15,90 €) para usar o Domus.",
+                            headers={"X-Domus-Start-Required": "true"})
+    return current
+
+
+# Rotas acessíveis a uma empresa que ainda não ativou o Start: conta/sessão, cobrança e configuração de país.
+START_GATE_OPEN_PREFIXES = ("/api/auth/", "/api/billing/", "/api/country-engine/config", "/api/superadmin/")
+START_GATE_OPEN_PATHS = ("/api/companies/current", "/api/companies/select")
 
 
 # --- Models ---

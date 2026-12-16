@@ -168,6 +168,13 @@ async def preview_expire(company_id: str):
     return {"ok": True}
 
 
+@app.get("/__preview__/checkouts")
+async def preview_checkouts():
+    """Só na prévia: sessões de checkout criadas (plano, valor em cêntimos, empresa) — prova de quem foi cobrado e quantas vezes."""
+    return [{"id": k, "plan": v["metadata"].get("plan"), "amount_cents": v["line_items"][0]["price_data"]["unit_amount"],
+             "company_id": v["metadata"].get("company_id")} for k, v in FAKE_SESSIONS.items()]
+
+
 @app.get("/__preview__/outbox")
 async def preview_outbox():
     return OUTBOX

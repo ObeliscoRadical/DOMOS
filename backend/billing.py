@@ -170,7 +170,14 @@ def create_billing_router(db, get_current_user):
         if user.get("role") != "admin":
             raise HTTPException(status_code=403, detail="Apenas o administrador da empresa pode pedir a ativação")
         plan_id = normalize_plan_name(input.plan_id)
+        if plan_id not in (PLAN_START, PLAN_PRO, PLAN_COMPLETE):
+            raise HTTPException(status_code=400, detail="Plano inválido")
         company = await _company_for(user)
+        eff = resolve_effective_plan(company.get("subscription"))
+        if plan_id == PLAN_START and eff["activated"]:
+            raise HTTPException(status_code=400, detail="O Domus Start já está ativo (pagamento único).")
+        if plan_id != PLAN_START and not eff["activated"]:
+            raise HTTPException(status_code=400, detail="Ative primeiro o Domus Start (pagamento único). Pro e Complete só podem ser pedidos depois.")
         now = datetime.now(timezone.utc).isoformat()
         await db.raw.companies.update_one(
             {"id": company["id"]},

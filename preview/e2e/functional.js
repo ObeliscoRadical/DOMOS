@@ -26,7 +26,7 @@ const AI = {
   importacao_faturas_stock_ia: (t) => A('POST', '/materials/import-invoice/extract', png(), t),
 };
 const PRO4 = ['contabilista_ia', 'despesas_ia', 'faturas_ia', 'orcamentos_ia'];
-const unlocked = async (t) => { const o = {}; for (const [k, f] of Object.entries(AI)) { const r = await f(t); o[k] = !(r.s === 403 && r.h.get('x-domus-locked-module') === k); } return o; };
+const unlocked = async (t) => { const o = {}; for (const [k, f] of Object.entries(AI)) { const r = await f(t); o[k] = !((r.s === 403 && r.h.get('x-domus-locked-module') === k) || (r.s === 402 && r.h.get('x-domus-start-required') === 'true')); } return o; };
 
 const ROUTES = ['/', '/orcamentos', '/propostas', '/negociacao', '/legenda-quadro', '/mascara-din', '/obras', '/agenda', '/materiais', '/mao-de-obra', '/produtividades', '/utilizadores', '/empresas', '/biblioteca', '/funcionarios', '/assiduidade', '/processamento-salarial', '/creditos', '/custos-fixos', '/config-salariais', '/despesas', '/faturas', '/financeiro', '/relatorios', '/guias', '/pipeline', '/ponto-equilibrio', '/contabilista', '/planos', '/definicoes', '/mensagens-tecnicos', '/caixa-obra', '/pedidos-servico', '/ponto-gps', '/relatorios-ponto', '/perfil-cliente', '/analise-bancaria', '/contas-previstas', '/custos-recorrentes', '/cfo-virtual'];
 

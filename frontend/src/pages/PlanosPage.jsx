@@ -158,6 +158,19 @@ export default function PlanosPage() {
         </div>
       );
     }
+    if (!isStartBase && !activated) {
+      // Pro/Complete são extras do Start: sem o Start pago não há ação possível, só cadeado e motivo.
+      return (
+        <div data-testid={`locked-${plan.id}`} className="space-y-2">
+          <div className="flex items-center justify-center gap-2 rounded-xl border border-zinc-700 bg-zinc-800/60 py-3 text-sm font-bold text-zinc-400" aria-disabled="true">
+            <Lock size={16} /> Bloqueado
+          </div>
+          <p data-testid={`locked-reason-${plan.id}`} className="text-center text-xs text-zinc-400">
+            Disponível depois de ativar o Domus Start (15,90 €, pagamento único).
+          </p>
+        </div>
+      );
+    }
     const alreadyAsked = !payOn && requestedPlan === plan.id;
     return (
       <Button
@@ -177,7 +190,7 @@ export default function PlanosPage() {
         <div data-testid="plan-required-banner" className="rounded-3xl border border-yellow-400/40 bg-yellow-400/5 p-5 text-center">
           <p className="text-xs font-black uppercase tracking-wider text-yellow-400">Conta criada</p>
           <p className="mt-1 text-sm text-zinc-300">
-            Ainda falta ativar o Domus Start para aceder ao Dashboard e às ferramentas. Peça a ativação abaixo; a equipa Domus confirma e ativa a sua conta.
+            Ainda falta ativar o Domus Start (15,90 €, pagamento único) para aceder ao Dashboard e às ferramentas. Pro e Complete ficam disponíveis depois de o Start estar ativo.
           </p>
         </div>
       )}

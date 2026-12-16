@@ -190,14 +190,15 @@ def test_register_creates_admin_without_plan_and_dashboard_loads(client, owner):
     assert c["reg"]["is_superadmin"] is False if "is_superadmin" in c["reg"] else True
     me = client.get("/api/auth/me", headers=c["headers"]).json()
     assert me["is_superadmin"] is False
-    r = client.get("/api/dashboard/overview", headers=c["headers"])
-    assert r.status_code == 200
-    body = r.json()
-    for k in ("highlights", "commercial", "operational", "stock", "hr", "recent_activity", "period"):
-        assert k in body
+    assert client.get("/api/dashboard/overview", headers=c["headers"]).status_code == 402   # Start por pagar
     sub = client.get("/api/billing/subscription", headers=c["headers"]).json()
     assert sub["entitlements"]["ai_modules_allowed"] == []
     assert sub["subscription"]["activated"] is False
+    assert activate(client, owner, c["company_id"], "start").status_code == 200
+    body = client.get("/api/dashboard/overview", headers=c["headers"])
+    assert body.status_code == 200
+    for k in ("highlights", "commercial", "operational", "stock", "hr", "recent_activity", "period"):
+        assert k in body.json()
 
 
 def test_register_rejects_duplicate_and_reserved_emails(client):
@@ -225,7 +226,8 @@ def test_start_cannot_use_any_ai_module(client, owner, module):
 def test_unactivated_company_cannot_use_ai_either(client, owner):
     c = register(client, "pend")
     for module, call in AI_CALLS.items():
-        assert call(client, c["headers"]).status_code == 403, module
+        r = call(client, c["headers"])
+        assert r.status_code == 402 and r.headers.get("X-Domus-Start-Required") == "true", module
     assert LLMSpy.calls == 0
 
 
@@ -415,6 +417,7 @@ def test_superadmin_endpoints_need_auth_and_owner_works(client, owner):
 
 def test_non_persisted_role_cannot_be_forged_via_user_api(client, owner):
     c = register(client, "roles")
+    assert activate(client, owner, c["company_id"], "start").status_code == 200
     h = c["headers"]
     r = client.post("/api/users", json={"email": f"x-{uuid.uuid4().hex[:5]}@example.test", "password": "segredo123",
                     "name": "Forjado", "role": "superadmin"}, headers=h)
@@ -434,6 +437,7 @@ def test_non_persisted_role_cannot_be_forged_via_user_api(client, owner):
     assert client.put(f"/api/users/{uid}", json={"role": "admin"}, headers=ch).status_code == 403
     # um admin de empresa não pode editar utilizadores de outra empresa
     other = register(client, "outra")
+    assert activate(client, owner, other["company_id"], "start").status_code == 200
     assert client.put(f"/api/users/{uid}", json={"name": "Hack"}, headers=other["headers"]).status_code == 404
     assert client.delete(f"/api/users/{uid}", headers=other["headers"]).status_code == 404
 
@@ -672,7 +676,8 @@ def _ai_status(client, h):
     out = {}
     for m, call in AI_CALLS.items():
         r = call(client, h)
-        out[m] = not (r.status_code == 403 and r.headers.get("X-Domus-Locked-Module") == m)
+        out[m] = not ((r.status_code == 403 and r.headers.get("X-Domus-Locked-Module") == m)
+                      or (r.status_code == 402 and r.headers.get("X-Domus-Start-Required") == "true"))
     return out
 
 
@@ -800,3 +805,40 @@ def test_public_proposal_signature_notifies_company_admin_only(client, owner):
     assert not any(n["title"] == "Proposta assinada" for n in other)            # outra empresa não vê
     assert client.post(f"/api/public/proposal/{token}/sign", json={"signature_data": sig, "signed_by_name": "Outro Nome"}).status_code == 400
     assert len([n for n in client.get("/api/notifications", headers=h).json()["items"] if n["title"] == "Proposta assinada"]) == 1
+
+
+# ── Porta do Start: antes do pagamento único, nada de funções nem de extras ───────────────────────
+def test_new_company_before_start_has_no_app_functions_and_cannot_request_extras(client, owner):
+    c = register(client, "portastart")
+    h = c["headers"]
+    # conta e cobrança continuam acessíveis
+    assert client.get("/api/auth/me", headers=h).status_code == 200
+    sub = client.get("/api/billing/subscription", headers=h)
+    assert sub.status_code == 200 and sub.json()["subscription"]["activated"] is False
+    assert client.get("/api/billing/plans").status_code == 200
+    # nenhuma função do app responde (leitura e escrita, manual ou IA)
+    for method, path, body in [
+        ("get", "/api/budgets", None), ("post", "/api/budgets", {"title": "x", "client_name": "y", "items": []}),
+        ("get", "/api/clients", None), ("get", "/api/dashboard/overview", None), ("get", "/api/expenses", None),
+        ("get", "/api/users", None), ("post", "/api/cfo-virtual/chat", {"message": "olá"}),
+    ]:
+        r = getattr(client, method)(path, headers=h, **({"json": body} if body is not None else {}))
+        assert r.status_code in (402, 404, 405), (path, r.status_code)
+        if r.status_code == 402:
+            assert r.headers.get("X-Domus-Start-Required") == "true"
+    assert LLMSpy.calls == 0
+    # extras: pedido manual e checkout recusados; nada fica registado
+    for plan in ("pro", "complete"):
+        r = client.post("/api/billing/request-activation", json={"plan_id": plan}, headers=h)
+        assert r.status_code == 400 and "Start" in r.json()["detail"], r.text
+    assert client.post("/api/billing/create-checkout-session", json={"plan_id": "pro"}, headers=h).status_code in (400, 503)
+    sub = client.get("/api/billing/subscription", headers=h).json()["subscription"]
+    assert not sub.get("activation_requested_plan")
+    # depois do Start (ativação simulada pela equipa), a gestão manual abre; IA continua fechada
+    assert activate(client, owner, c["company_id"], "start").status_code == 200
+    assert client.get("/api/budgets", headers=h).status_code == 200
+    assert client.get("/api/dashboard/overview", headers=h).status_code == 200
+    assert client.get("/api/billing/entitlements", headers=h).json()["ai_modules_allowed"] == []
+    assert client.post("/api/billing/request-activation", json={"plan_id": "pro"}, headers=h).status_code == 200
+    # o Start não se paga outra vez
+    assert client.post("/api/billing/request-activation", json={"plan_id": "start"}, headers=h).status_code == 400
