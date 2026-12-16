@@ -640,3 +640,16 @@ def test_stripe_webhook_idempotent_and_validates_amount_and_payment(client, owne
     assert client.get("/api/billing/entitlements", headers=c2["headers"]).json()["activated"] is False
     # empresa inexistente
     assert post_hook(client, paid_event("cs_7", "nao-existe", "start", 1590)).json().get("needs_review") is True
+
+
+def test_checkout_stays_off_with_key_but_without_webhook_secret(client, owner, monkeypatch):
+    """Cenário de produção: STRIPE_SECRET_KEY existe, STRIPE_WEBHOOK_SECRET não → checkout e webhook desligados."""
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_fake_never_used")
+    monkeypatch.delenv("STRIPE_WEBHOOK_SECRET", raising=False)
+    monkeypatch.setenv("FRONTEND_URL", "https://previa.example.test")
+    c = register(client, "semsegredo")
+    assert client.get("/api/billing/plans").json()["online_payments_enabled"] is False
+    assert client.post("/api/billing/create-checkout-session", json={"plan_id": "start"}, headers=c["headers"]).status_code == 503
+    ev = paid_event("cs_off", c["company_id"], "start", 1590)
+    assert client.post("/api/billing/webhook", json=ev).status_code == 503       # nunca aceita payload sem segredo
+    assert client.get("/api/billing/entitlements", headers=c["headers"]).json()["activated"] is False
