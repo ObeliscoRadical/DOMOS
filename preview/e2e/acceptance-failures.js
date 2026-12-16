@@ -32,6 +32,7 @@ const sidOf = (url) => (url.match(/checkout\/([^/?#]+)/) || [])[1];
   const txt = (pg, id) => pg.textContent(`[data-testid="${id}"]`).then((t) => (t || '').trim()).catch(() => '');
   const reload = async (pg) => { await pg.goto(BASE + '/planos'); await pg.waitForSelector('[data-testid=planos-page]'); };
   const shot = async (pg, name) => { if (SHOTS) await pg.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true }); };
+  const verifyThenResume = async (pg, plan) => { await pg.click(`[data-testid=recheck-${plan}]`); await pg.waitForSelector(`[data-testid=resume-${plan}]`, { timeout: 15000 }); await pg.click(`[data-testid=resume-${plan}]`); await pg.waitForURL(/__preview__\/checkout\//); };
   const payUI = async (pg, done) => { await pg.click('[data-testid=fake-pay]'); await pg.waitForURL(/checkout=success/, { waitUntil: 'commit' }); await pg.waitForSelector(`[data-testid=${done}]`, { timeout: 30000 }); };
 
   // ── A. Resposta perdida: o Stripe criou a sessão, a resposta perdeu-se ───────────────────────
@@ -45,7 +46,7 @@ const sidOf = (url) => (url.match(/checkout\/([^/?#]+)/) || [])[1];
   ok('A-resposta-perdida', 'o Stripe tem 1 sessão (criada mas sem resposta)', ss.length === 1);
   await reload(u.page);
   ok('A-resposta-perdida', 'recarregar mantém a reserva (continua «Verificar de novo»)', await vis(u.page, 'recheck-start') && !(await vis(u.page, 'request-start')));
-  await u.page.click('[data-testid=recheck-start]'); await u.page.waitForURL(/__preview__\/checkout\//);
+  await verifyThenResume(u.page, 'start');
   ss = await sessions(u.CID);
   ok('A-resposta-perdida', 'verificar reconcilia: abre a MESMA sessão, sem criar outra', ss.length === 1 && sidOf(u.page.url()) === ss[0].id, `${ss.length} sessão(ões)`);
   await payUI(u.page, 'current-start');
@@ -56,7 +57,7 @@ const sidOf = (url) => (url.match(/checkout\/([^/?#]+)/) || [])[1];
   await P('/stripe-script', '?mode=fail_before');
   await u.page.click('[data-testid=request-start]'); await u.page.waitForSelector('[data-testid=recheck-start]');
   ok('B-nunca-chegou', 'sem sessão no Stripe e reserva preservada', (await sessions(u.CID)).length === 0 && await vis(u.page, 'recheck-start'));
-  await u.page.click('[data-testid=recheck-start]'); await u.page.waitForURL(/__preview__\/checkout\//);
+  await verifyThenResume(u.page, 'start');
   ok('B-nunca-chegou', 'verificar repete UMA vez com a mesma chave e cria 1 sessão', (await sessions(u.CID)).length === 1);
 
   // ── C. 5xx repetido / resultado nunca resolvido: o tempo NÃO liberta; só prova positiva ou resolução manual auditada ──
@@ -94,7 +95,7 @@ const sidOf = (url) => (url.match(/checkout\/([^/?#]+)/) || [])[1];
   await P('/stripe-script', '?mode=lost_response');
   await u.page.click('[data-testid=request-start]'); await u.page.waitForSelector('[data-testid=recheck-start]');
   await P('/restart-state');
-  await reload(u.page); await u.page.click('[data-testid=recheck-start]'); await u.page.waitForURL(/__preview__\/checkout\//);
+  await reload(u.page); await verifyThenResume(u.page, 'start');
   ok('E-reinício', 'após reinício (estado em memória perdido) reconcilia a mesma sessão', (await sessions(u.CID)).length === 1 && sidOf(u.page.url()) === (await sessions(u.CID))[0].id);
 
   // ── F. Pagamento chega antes de a reserva ser reconciliada ───────────────────────────────────
@@ -114,7 +115,7 @@ const sidOf = (url) => (url.match(/checkout\/([^/?#]+)/) || [])[1];
   await u.page.click('[data-testid=request-pro]'); await u.page.waitForSelector('[data-testid=recheck-pro]');
   ok('G-extras', 'Pro por reconciliar: Complete bloqueado com motivo', await vis(u.page, 'blocked-by-pending-complete') && !(await vis(u.page, 'request-complete')));
   await shot(u.page, 'G1-extra-por-reconciliar');
-  await u.page.click('[data-testid=recheck-pro]'); await u.page.waitForURL(/__preview__\/checkout\//);
+  await verifyThenResume(u.page, 'pro');
   const proSessions = (await sessions(u.CID)).filter((s) => s.plan === 'pro');
   ok('G-extras', 'verificar retoma o Pro (1 sessão Pro)', proSessions.length === 1);
   await reload(u.page); await u.page.click('[data-testid=cancel-pending-pro]'); await u.page.waitForSelector('[data-testid=request-complete]');
