@@ -558,7 +558,8 @@ FAKE_STRIPE = {}
 def _reset_fake_stripe():
     FAKE_STRIPE.clear()
     FAKE_STRIPE.update(status={}, sessions={}, idem={}, script=[], calls=0, keys=[],
-                       fail={"retrieve": False, "expire": False, "create": False, "replay": False, "list": False})
+                       fail={"retrieve": False, "expire": False, "create": False, "replay": False, "list": False,
+                             "replay_exc": None, "list_empty": False, "list_has_more": False, "retrieve_status": None})
 
 
 @pytest.fixture
@@ -585,6 +586,8 @@ def stripe_on(monkeypatch):
         FAKE_STRIPE["keys"].append(key)
         body = json.dumps({k: v for k, v in kw.items() if k not in ("api_key", "idempotency_key")}, sort_keys=True)
         seen = FAKE_STRIPE["idem"].get(key)
+        if seen and FAKE_STRIPE["fail"]["replay_exc"]:     # a repetição falha com este erro (resposta indeterminada)
+            raise FAKE_STRIPE["fail"]["replay_exc"]
         if seen:   # mesma chave: devolve o resultado guardado; parâmetros diferentes → erro de idempotência
             if seen["body"] != body:
                 raise stripe.IdempotencyError("parâmetros diferentes para a mesma chave", http_status=400)
@@ -627,7 +630,9 @@ def stripe_on(monkeypatch):
         if FAKE_STRIPE["fail"]["list"]:
             raise stripe.APIConnectionError("sem ligação")
         data = [{**s, "status": FAKE_STRIPE["status"][s["id"]]} for s in FAKE_STRIPE["sessions"].values()]
-        return {"data": data, "has_more": False}
+        if FAKE_STRIPE["fail"]["list_empty"] or FAKE_STRIPE["fail"]["list_has_more"]:   # vazia/incompleta (a nossa sessão não vem)
+            data = []
+        return {"data": data, "has_more": bool(FAKE_STRIPE["fail"]["list_has_more"])}
 
     monkeypatch.setattr(stripe.checkout.Session, "create", staticmethod(fake_create))
     monkeypatch.setattr(stripe.checkout.Session, "retrieve", staticmethod(fake_retrieve))
@@ -664,7 +669,7 @@ def test_stripe_checkout_uses_server_prices_and_admin_only(client, owner, stripe
     assert r.status_code == 200 and r.json()["url"].startswith("https://checkout.stripe.test/")
     kw = stripe_on[-1]
     assert kw["mode"] == "payment" and {k: kw["metadata"][k] for k in ("company_id", "plan")} == {"company_id": c["company_id"], "plan": "start"}
-    assert kw["metadata"]["attempt_id"] and kw["idempotency_key"] == f"domus-checkout-{kw['metadata']['attempt_id']}" and kw["expires_at"] > time.time()
+    assert kw["metadata"]["attempt_id"] and kw["idempotency_key"] == f"domus-checkout-{kw['metadata']['attempt_id']}"  and "expires_at" not in kw
     assert kw["line_items"][0]["price_data"]["unit_amount"] == 1590 and kw["line_items"][0]["price_data"]["currency"] == "eur"
     assert client.post("/api/billing/create-checkout-session", json={"plan_id": "enterprise"}, headers=h).status_code == 400
 
@@ -1111,7 +1116,7 @@ def test_lost_response_keeps_reservation_and_retry_replays_same_key_and_params(c
     assert lock and lock["state"] == "creating" and not lock.get("session_id")      # reserva PRESERVADA, sem session_id
     att = _attempt_of(lock["attempt_id"])
     assert att["idempotency_key"] == f"domus-checkout-{lock['attempt_id']}" and att["params"]["metadata"]["attempt_id"] == lock["attempt_id"]
-    assert att["params"]["expires_at"] == att["stripe_expires_at"] and not att.get("session_id")
+    assert "expires_at" not in att["params"] and not att.get("session_id")      # sem prazo nosso: a repetição nunca fica impossível
     assert len(FAKE_STRIPE["sessions"]) == 1                                          # o Stripe criou-a; a resposta perdeu-se
     # nova tentativa do utilizador: reconcilia (mesma chave e parâmetros) e RETOMA a mesma sessão
     r2 = _checkout(client, h, "start")
@@ -1132,7 +1137,7 @@ def test_request_that_never_arrived_is_retried_once_with_same_key(client, owner,
     assert r2.status_code == 200 and len(FAKE_STRIPE["sessions"]) == 1 and len(set(FAKE_STRIPE["keys"])) == 1
 
 
-def test_indeterminate_errors_never_open_a_second_session_until_reconciled(client, owner, stripe_on):
+def test_indeterminate_errors_never_open_a_second_session_until_positive_proof(client, owner, stripe_on):
     # 5xx guardado pelo Stripe e repetido para a mesma chave: a repetição nunca resolve; a sessão pode ou não existir
     c, h, r = _unresolved_start(client, stripe_on, "cincoxx", "server_error")
     assert r.status_code == 409
@@ -1142,17 +1147,30 @@ def test_indeterminate_errors_never_open_a_second_session_until_reconciled(clien
         assert rr.status_code == 409 and rr.json()["detail"]["code"] == "checkout_creation_unconfirmed"
     assert len(FAKE_STRIPE["sessions"]) == 0 and len(stripe_on) == 0                 # nenhuma 2.ª sessão
     assert len(set(FAKE_STRIPE["keys"])) == 1 and _lock_of(c)["attempt_id"] == att0["attempt_id"]
+    lk = _lock_of(c)
+    assert lk["checks"] >= 5 and lk["last_check"]["outcome"] == "unresolved" and lk["last_check"]["detail"]["found"] is False
+    # o passar do tempo NÃO é prova: mesmo muito depois continua reservado
+    _age_attempt(c, 48)
+    for _ in range(2):
+        assert _checkout(client, h, "start").status_code == 409
+    assert len(FAKE_STRIPE["sessions"]) == 0 and _lock_of(c) is not None
     # conflito de idempotência (409/IdempotencyError) também é indeterminado
     c2, h2, r2 = _unresolved_start(client, stripe_on, "idem409", "idem_conflict")
     assert r2.status_code == 409 and _lock_of(c2) is not None
-    # só depois de o expires_at enviado (+ folga) passar é que nada desta tentativa pode ser paga → liberta
-    past = int(time.time()) - 3600
-    _db(lambda d: d.checkout_attempts.update_one({"attempt_id": att0["attempt_id"]}, {"$set": {"stripe_expires_at": past, "created_at": (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()}}))
+    # prova positiva por resolução manual auditada (Super Admin confirma no painel do Stripe)
+    att_id = att0["attempt_id"]
+    assert client.post(f"/api/superadmin/checkout-attempts/{att_id}/resolve", json={"decision": "not_paid_confirmed", "note": "Verificado no painel: sem sessão nem pagamento."}, headers=h).status_code == 403
+    assert client.post(f"/api/superadmin/checkout-attempts/{att_id}/resolve", json={"decision": "not_paid_confirmed", "note": "curta"}, headers=owner).status_code == 400
+    lst = client.get(f"/api/superadmin/checkout-attempts?company_id={c['company_id']}", headers=owner).json()
+    assert lst["count"] == 1 and len(lst["open"][0]["audit"]) >= 5
+    assert client.post(f"/api/superadmin/checkout-attempts/{att_id}/resolve", json={"decision": "not_paid_confirmed", "note": "Verificado no painel do Stripe: sem sessão nem pagamento."}, headers=owner).json() == {"released": True}
+    audit = _db(lambda d: d.checkout_audit.find({"attempt_id": att_id}).to_list(100))
+    assert any(a["action"] == "manual_resolution" and a["actor"] == "owner@example.test" for a in audit)
     ok_ = _checkout(client, h, "start")
     assert ok_.status_code == 200 and ok_.json()["resumed"] is False
-    assert _attempt_of(att0["attempt_id"])["status"] == "abandoned_unconfirmed"
+    assert _attempt_of(att_id)["status"] == "resolved_not_paid_manual"
     new_att = _attempt_of(_lock_of(c)["attempt_id"])
-    assert new_att["attempt_id"] != att0["attempt_id"] and new_att["idempotency_key"] != att0["idempotency_key"]   # identidade nova
+    assert new_att["attempt_id"] != att_id and new_att["idempotency_key"] != att0["idempotency_key"]   # identidade nova
 
 
 def test_reconcile_by_provider_lookup_when_replay_cannot_help_and_idempotency_window_expired(client, owner, stripe_on):
@@ -1281,3 +1299,168 @@ def test_unresolved_creation_for_extras_and_legitimate_renewal_still_work(client
     again = _checkout(client, h, "pro")                                              # renovação legítima: tentativa nova
     assert again.status_code == 200 and again.json()["resumed"] is False and again.json()["session_id"] != sid
     assert len(set(FAKE_STRIPE["keys"])) == 2
+
+
+# ── Princípio: só se vende de novo com prova POSITIVA de estado terminal não pago ou rejeição definitiva ────
+def _age_attempt(c, hours=2):
+    """Faz «passar o tempo» (prazo local, janela e TTL) sem qualquer prova do Stripe."""
+    old = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
+    past = int(time.time()) - hours * 3600
+    _db(lambda d: d.checkout_attempts.update_many({"company_id": c["company_id"]}, {"$set": {"created_at": old, "stripe_expires_at": past}}))
+    _db(lambda d: d.checkout_locks.update_many({"company_id": c["company_id"]}, {"$set": {"created_at": old, "expires_at": old}}))
+
+
+def test_deadline_passing_never_releases_when_provider_cannot_be_consulted(client, owner, stripe_on):
+    """Bloqueio residual: criação por reconciliar + prazo passado + consulta falha/vazia/incompleta ⇒ NÃO abre outra sessão."""
+    c, h, r = _unresolved_start(client, stripe_on, "residual")
+    assert r.status_code == 409 and len(FAKE_STRIPE["sessions"]) == 1
+    _age_attempt(c, 2)
+    FAKE_STRIPE["fail"]["replay_exc"] = stripe.APIConnectionError("sem ligação")
+    for mode in ("list_fails", "list_empty", "list_incomplete"):
+        FAKE_STRIPE["fail"].update(list=mode == "list_fails", list_empty=mode == "list_empty", list_has_more=mode == "list_incomplete")
+        for _ in range(2):
+            rr = _checkout(client, h, "start")
+            assert rr.status_code == 409 and rr.json()["detail"]["code"] == "checkout_creation_unconfirmed", (mode, rr.text)
+    assert len(FAKE_STRIPE["sessions"]) == 1 and len(stripe_on) == 1                  # nenhuma 2.ª sessão
+    assert _lock_of(c) is not None and _lock_of(c).get("attempt_id")
+    # a primeira sessão podia ter sido paga: prova positiva só quando o Stripe a mostra paga/expirada
+    FAKE_STRIPE["fail"].update(list=False, list_empty=False, list_has_more=False, replay_exc=None)
+    sid = next(iter(FAKE_STRIPE["sessions"]))
+    FAKE_STRIPE["status"][sid] = "complete"                                           # paga, webhook em atraso
+    rp = _checkout(client, h, "start")
+    assert rp.status_code == 409 and rp.json()["detail"]["code"] == "payment_being_confirmed" and len(FAKE_STRIPE["sessions"]) == 1
+
+
+def test_late_confirmation_then_provider_failure_after_deadline_keeps_reservation_and_knowledge(client, owner, stripe_on):
+    """Cenário do reteste: 1.ª compra paga, webhook em atraso, prazo local passou e a consulta falha ⇒ nada de 2.º checkout."""
+    c = register(client, "atraso"); h = c["headers"]
+    sid = _checkout(client, h, "start").json()["session_id"]
+    FAKE_STRIPE["status"][sid] = "complete"                                   # paga no Stripe; o webhook ainda não chegou
+    _age_attempt(c, 2)                                                        # o prazo local passou
+    r1 = _checkout(client, h, "start")                                        # consulta OK: aprende que está paga
+    assert r1.status_code == 409 and r1.json()["detail"]["code"] == "payment_being_confirmed"
+    assert _lock_of(c)["state"] == "paid_pending"
+    FAKE_STRIPE["fail"]["retrieve"] = True                                    # agora a consulta falha, repetidamente
+    for _ in range(3):
+        r = _checkout(client, h, "start")
+        assert r.status_code == 409 and r.json()["detail"]["code"] == "payment_being_confirmed", r.text   # NÃO regride para «incerto»
+    lk = _lock_of(c)
+    assert lk["state"] == "paid_pending" and lk["session_id"] == sid          # conhecimento preservado
+    assert lk["last_check"]["outcome"] in ("kept_paid_pending", "paid_pending") and lk["checks"] >= 4
+    v = client.post("/api/billing/verify-checkout", json={}, headers=h).json()   # verificar de novo também não rebaixa nem liberta
+    assert v["results"] == [{"plan": "start", "outcome": "paid"}] and v["can_buy"] is False
+    assert len(FAKE_STRIPE["sessions"]) == 1 and len(stripe_on) == 1          # só existiu UMA sessão
+    # o webhook finalmente chega: ativa uma só vez e liberta; depois não há nada para comprar
+    FAKE_STRIPE["fail"]["retrieve"] = False
+    assert _pay(client, c, sid, "start").json().get("activated") == "start" and _lock_of(c) is None
+    assert _checkout(client, h, "start").status_code == 400
+    assert _db(lambda d: d.plan_activations.count_documents({"company_id": c["company_id"], "plan": "start"})) == 1
+
+
+def test_first_check_failing_then_paid_then_failing_again_never_downgrades(client, owner, stripe_on):
+    c = register(client, "regride"); h = c["headers"]
+    sid = _checkout(client, h, "start").json()["session_id"]
+    _age_attempt(c, 2)
+    FAKE_STRIPE["fail"]["retrieve"] = True
+    assert _checkout(client, h, "start").json()["detail"]["code"] == "checkout_state_uncertain"
+    assert _lock_of(c)["state"] == "uncertain" and _lock_of(c)["session_id"] == sid
+    FAKE_STRIPE["fail"]["retrieve"] = False; FAKE_STRIPE["status"][sid] = "complete"
+    assert _checkout(client, h, "start").json()["detail"]["code"] == "payment_being_confirmed"
+    FAKE_STRIPE["fail"]["retrieve"] = True
+    assert _checkout(client, h, "start").json()["detail"]["code"] == "payment_being_confirmed"
+    assert _lock_of(c)["state"] == "paid_pending"
+    # só a prova positiva de «terminal não pago» liberta: sessão expirada no Stripe
+    FAKE_STRIPE["fail"]["retrieve"] = False
+    c2 = register(client, "provapos"); h2 = c2["headers"]
+    s2 = _checkout(client, h2, "start").json()["session_id"]
+    _age_attempt(c2, 2); FAKE_STRIPE["status"][s2] = "expired"
+    r = _checkout(client, h2, "start")
+    assert r.status_code == 200 and r.json()["session_id"] != s2
+    assert _attempt_of(_attempt_of_session(s2)["attempt_id"])["status"] == "expired"
+
+
+def _attempt_of_session(sid):
+    return _db(lambda d: d.checkout_attempts.find_one({"session_id": sid}))
+
+
+def test_replay_errors_do_not_prove_the_original_was_not_created(client, owner, stripe_on):
+    # 401/403/429 na repetição nada dizem sobre o pedido original (que pode ter criado a sessão)
+    for exc in (stripe.AuthenticationError("x", http_status=401), stripe.RateLimitError("x", http_status=429), stripe.PermissionError("x", http_status=403), RuntimeError("x")):
+        c, h, r = _unresolved_start(client, stripe_on, "replayerr")
+        FAKE_STRIPE["fail"]["replay_exc"] = exc
+        FAKE_STRIPE["fail"]["list"] = True          # sem a listagem, a única fonte seria a repetição que falhou
+        n = len(FAKE_STRIPE["sessions"])
+        for _ in range(2):
+            rr = _checkout(client, h, "start")
+            assert rr.status_code == 409 and rr.json()["detail"]["code"] == "checkout_creation_unconfirmed", type(exc).__name__
+        assert len(FAKE_STRIPE["sessions"]) == n and _lock_of(c) is not None
+        FAKE_STRIPE["fail"]["replay_exc"] = None; FAKE_STRIPE["fail"]["list"] = False
+    # um pedido INVÁLIDO (400) na repetição é rejeição definitiva: liberta e permite nova tentativa
+    c, h, r = _unresolved_start(client, stripe_on, "replay400")
+    FAKE_STRIPE["fail"]["replay_exc"] = stripe.InvalidRequestError("inválido", param=None, http_status=400)
+    FAKE_STRIPE["fail"]["list"] = True
+    FAKE_STRIPE["fail"]["replay_exc"] = None
+    FAKE_STRIPE["idem"].clear()
+    FAKE_STRIPE["script"].append("reject")
+    rr = _checkout(client, h, "start")
+    assert rr.status_code == 200 and rr.json()["resumed"] is False
+    assert _db(lambda d: d.checkout_attempts.count_documents({"company_id": c["company_id"], "status": "rejected"})) == 1
+    FAKE_STRIPE["fail"]["list"] = False
+
+
+def test_positive_proof_paths_release_and_listing_gaps_do_not(client, owner, stripe_on):
+    # a) webhook assinado checkout.session.expired (metadata.attempt_id) é prova positiva
+    c, h, r = _unresolved_start(client, stripe_on, "provaexp")
+    FAKE_STRIPE["fail"]["replay_exc"] = stripe.APIConnectionError("x"); FAKE_STRIPE["fail"]["list_empty"] = True
+    assert _checkout(client, h, "start").status_code == 409
+    lock = _lock_of(c); sid = next(iter(FAKE_STRIPE["sessions"]))
+    ev = {"id": "evt_exp_att", "type": "checkout.session.expired", "data": {"object": {"id": sid, "metadata": {"company_id": c["company_id"], "plan": "start", "attempt_id": lock["attempt_id"]}}}}
+    assert post_hook(client, ev).json().get("released") is True and _lock_of(c) is None
+    assert any(a["actor"] == "webhook:checkout.session.expired" for a in _db(lambda d: d.checkout_audit.find({"attempt_id": lock["attempt_id"]}).to_list(50)))
+    # b) a listagem encontra a sessão e ela está «expired» → prova positiva
+    FAKE_STRIPE["fail"].update(replay_exc=None, list_empty=False)
+    c2, h2, _ = _unresolved_start(client, stripe_on, "provalist")
+    sid2 = [k for k in FAKE_STRIPE["sessions"] if k != sid][0]
+    FAKE_STRIPE["fail"]["replay_exc"] = stripe.APIConnectionError("x"); FAKE_STRIPE["status"][sid2] = "expired"
+    v = client.post("/api/billing/verify-checkout", json={}, headers=h2).json()
+    assert v["results"] == [{"plan": "start", "outcome": "released"}] and v["can_buy"] is True
+    # c) verificar nunca abre compra nova
+    assert len(FAKE_STRIPE["sessions"]) == 2
+
+
+def test_verify_checkout_is_admin_only_audited_and_never_creates_a_session(client, owner, stripe_on):
+    c, h, r = _unresolved_start(client, stripe_on, "verif")
+    FAKE_STRIPE["fail"]["replay_exc"] = stripe.APIConnectionError("x"); FAKE_STRIPE["fail"]["list"] = True
+    n = len(FAKE_STRIPE["sessions"])
+    for _ in range(3):
+        v = client.post("/api/billing/verify-checkout", json={}, headers=h)
+        assert v.status_code == 200 and v.json()["results"] == [{"plan": "start", "outcome": "unresolved"}] and v.json()["can_buy"] is False
+    assert len(FAKE_STRIPE["sessions"]) == n
+    lk = _lock_of(c)
+    assert lk["checks"] == 4 and lk["last_check"]["detail"]["list_complete"] is False      # 1 da criação indeterminada + 3 verificações
+    aud = _db(lambda d: d.checkout_audit.find({"attempt_id": lk["attempt_id"], "action": "check"}).to_list(50))
+    assert len(aud) == 4 and all(a["actor"] == c["email"] for a in aud)
+    r2 = client.post("/api/auth/login", json={"email": c["email"], "password": "segredo123"}); client.cookies.clear()
+    assert client.post("/api/billing/verify-checkout", json={}).status_code in (401, 403)
+    # o estado visível ao cliente expõe a última verificação (caminho auditável)
+    pend = client.get("/api/billing/subscription", headers=h).json()["pending_checkouts"][0]
+    assert pend["checks"] == 4 and pend["last_check"]["outcome"] == "unresolved"
+    # reconhecida a sessão (replay volta a funcionar): ready; a seguir nada se perde
+    FAKE_STRIPE["fail"].update(replay_exc=None, list=False)
+    assert client.post("/api/billing/verify-checkout", json={}, headers=h).json()["results"] == [{"plan": "start", "outcome": "ready"}]
+    assert _lock_of(c)["session_id"] == next(iter(FAKE_STRIPE["sessions"]))
+
+
+def test_adopted_session_id_is_never_forgotten_by_later_failures(client, owner, stripe_on):
+    c, h, r = _unresolved_start(client, stripe_on, "adota")
+    FAKE_STRIPE["fail"]["replay_exc"] = stripe.APIConnectionError("x")
+    sid = next(iter(FAKE_STRIPE["sessions"]))
+    assert client.post("/api/billing/verify-checkout", json={}, headers=h).json()["results"][0]["outcome"] == "ready"   # adotada pela listagem
+    assert _lock_of(c)["session_id"] == sid and _attempt_of(_lock_of(c)["attempt_id"])["session_id"] == sid
+    FAKE_STRIPE["fail"]["retrieve"] = True; FAKE_STRIPE["fail"]["list"] = True
+    _age_attempt(c, 2)
+    for _ in range(3):
+        assert _checkout(client, h, "start").status_code == 409
+    lk = _lock_of(c)
+    assert lk["session_id"] == sid and lk["state"] == "uncertain"                       # session_id nunca apagado
+    assert len(FAKE_STRIPE["sessions"]) == 1

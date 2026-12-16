@@ -120,6 +120,25 @@ export default function PlanosPage() {
     }
   };
 
+  // «Verificar de novo»: reconcilia a compra em aberto SEM abrir outra (o servidor audita cada verificação)
+  const verifyPending = async (planId) => {
+    if (busy) return;
+    setBusy(planId);
+    try {
+      const { data } = await api.post('/billing/verify-checkout', { plan_id: planId });
+      const out = (data?.results || [])[0]?.outcome;
+      if (out === 'released') toast.success('Verificado: a compra anterior não foi concluída. Pode comprar de novo.');
+      else if (out === 'ready') toast.success('Compra encontrada. Pode retomar o pagamento.');
+      else if (out === 'paid') toast.info('O pagamento já foi concluído e está a ser confirmado. Não será cobrado outra vez.');
+      else toast.info('Ainda não foi possível confirmar. Nada foi cobrado de novo; volte a verificar daqui a pouco.');
+    } catch (err) {
+      toast.error(errText(err, 'Não foi possível verificar agora. Nada foi cobrado de novo.'));
+    } finally {
+      await fetchData();
+      setBusy(null);
+    }
+  };
+
   const cancelPending = async (planId) => {
     if (busy) return;
     setBusy(`cancel-${planId}`);
@@ -164,7 +183,7 @@ export default function PlanosPage() {
     if (payOn && mine && ['paid_pending', 'uncertain', 'creating'].includes(mine.state)) {
       return (
         <div data-testid={`pending-${plan.id}`} className="space-y-2">
-          <Button data-testid={`recheck-${plan.id}`} variant="outline" disabled={!!busy} onClick={() => requestActivation(plan.id)} className="w-full h-12 rounded-xl border-zinc-700 text-zinc-200">
+          <Button data-testid={`recheck-${plan.id}`} variant="outline" disabled={!!busy} onClick={() => verifyPending(plan.id)} className="w-full h-12 rounded-xl border-zinc-700 text-zinc-200">
             {busy === plan.id ? <Loader2 className="h-4 w-4 animate-spin" /> : (mine.state === 'paid_pending' ? 'A confirmar o pagamento…' : 'Verificar de novo')}
           </Button>
           <p data-testid={`pending-note-${plan.id}`} className="text-center text-xs text-amber-300">
@@ -174,6 +193,11 @@ export default function PlanosPage() {
                 ? 'Não foi possível confirmar se o pagamento chegou a ser criado. Nenhuma nova cobrança foi iniciada: carregue em «Verificar de novo».'
                 : 'Não foi possível confirmar o estado da compra anterior. Nenhuma nova cobrança foi iniciada.'}
           </p>
+          {mine.last_check?.at && (
+            <p data-testid={`pending-audit-${plan.id}`} className="text-center text-[11px] text-zinc-500">
+              Última verificação: {new Date(mine.last_check.at).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })} · {mine.checks || 1} {Number(mine.checks) === 1 ? 'verificação' : 'verificações'}
+            </p>
+          )}
         </div>
       );
     }

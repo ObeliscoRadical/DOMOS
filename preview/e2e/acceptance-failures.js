@@ -59,17 +59,26 @@ const sidOf = (url) => (url.match(/checkout\/([^/?#]+)/) || [])[1];
   await u.page.click('[data-testid=recheck-start]'); await u.page.waitForURL(/__preview__\/checkout\//);
   ok('B-nunca-chegou', 'verificar repete UMA vez com a mesma chave e cria 1 sessão', (await sessions(u.CID)).length === 1);
 
-  // ── C. 5xx repetido / resultado nunca resolvido: nunca abre 2.ª sessão ───────────────────────
+  // ── C. 5xx repetido / resultado nunca resolvido: o tempo NÃO liberta; só prova positiva ou resolução manual auditada ──
   u = await newUser();
   await P('/stripe-script', '?mode=server_error');
   await u.page.click('[data-testid=request-start]'); await u.page.waitForSelector('[data-testid=recheck-start]');
-  for (let i = 0; i < 3; i++) { await u.page.click('[data-testid=recheck-start]'); await u.page.waitForTimeout(700); }
-  const rr = await A('POST', '/billing/create-checkout-session', { plan_id: 'start' }, u.T);
+  for (let i = 0; i < 3; i++) { await u.page.click('[data-testid=recheck-start]'); await u.page.waitForTimeout(800); }
+  let rr = await A('POST', '/billing/create-checkout-session', { plan_id: 'start' }, u.T);
   ok('C-5xx', 'após várias verificações: nenhuma sessão criada e continua bloqueado (409)', (await sessions(u.CID)).length === 0 && rr.s === 409 && rr.b.detail.code === 'checkout_creation_unconfirmed');
+  ok('C-5xx', 'UI mostra a última verificação e o nº de verificações (auditável)', /Última verificação/.test(await txt(u.page, 'pending-audit-start')), await txt(u.page, 'pending-audit-start'));
   await shot(u.page, 'C1-nao-resolvido');
-  await P(`/company/${u.CID}/age-attempt`);
-  await reload(u.page); await u.page.click('[data-testid=recheck-start]'); await u.page.waitForURL(/__preview__\/checkout\//, { timeout: 15000 });
-  ok('C-5xx', 'só depois de expirar o prazo enviado ao Stripe é que se abre nova tentativa (1 sessão)', (await sessions(u.CID)).length === 1);
+  await P(`/company/${u.CID}/age-attempt`);                                       // passam 48 h, sem qualquer prova
+  await reload(u.page); await u.page.click('[data-testid=recheck-start]'); await u.page.waitForTimeout(1200);
+  rr = await A('POST', '/billing/create-checkout-session', { plan_id: 'start' }, u.T);
+  ok('C-5xx', 'passadas 48 h SEM prova: continua reservado e sem 2.ª sessão', (await sessions(u.CID)).length === 0 && rr.s === 409 && await vis(u.page, 'recheck-start'));
+  const owner = (await A('POST', '/auth/login', { email: 'owner@example.test', password: 'preview-owner-pass-123' })).b;
+  const open = (await A('GET', `/superadmin/checkout-attempts?company_id=${u.CID}`, null, owner.access_token)).b;
+  ok('C-5xx', 'Super Admin vê a compra por esclarecer com as verificações em auditoria', open.count === 1 && open.open[0].audit.length >= 4, `audit=${open.open[0].audit.length}`);
+  const res = await A('POST', `/superadmin/checkout-attempts/${open.open[0].attempt_id}/resolve`, { decision: 'not_paid_confirmed', note: 'Verificado no painel de teste: sem sessão nem pagamento.' }, owner.access_token);
+  ok('C-5xx', 'resolução manual auditada (nota obrigatória) liberta a reserva', res.s === 200 && res.b.released === true);
+  await reload(u.page); await u.page.click('[data-testid=request-start]'); await u.page.waitForURL(/__preview__\/checkout\//, { timeout: 15000 });
+  ok('C-5xx', 'só então a nova tentativa abre 1 sessão (identidade nova)', (await sessions(u.CID)).length === 1);
   await payUI(u.page, 'current-start');
 
   // ── D. Rejeição definitiva: nada criado, nova tentativa limpa ───────────────────────────────
@@ -115,6 +124,53 @@ const sidOf = (url) => (url.match(/checkout\/([^/?#]+)/) || [])[1];
   ok('G-extras', 'Complete legítimo ativo (8 módulos)', ent.plan === 'complete' && ent.ai_modules_allowed.length === 8);
   await P(`/expire/${u.CID}`); await reload(u.page);
   ok('G-extras', 'renovação legítima após expirar continua possível', await vis(u.page, 'request-pro') && await vis(u.page, 'request-complete'));
+
+  // ── H. Confirmação atrasada + consulta falha depois do prazo: nada de 2.º checkout ───────────────────
+  u = await newUser();
+  await u.page.click('[data-testid=request-start]'); await u.page.waitForURL(/__preview__\/checkout\//);
+  const sH = sidOf(u.page.url());
+  await P(`/checkout/${sH}/set-status`, '?status=complete');                       // paga no Stripe; o webhook ainda não chegou
+  await P(`/company/${u.CID}/age-attempt`);                                        // e o prazo local passou
+  await P('/stripe-fail', '?retrieve=true');                                       // a consulta falha
+  await reload(u.page); await u.page.click('[data-testid=resume-start]'); await u.page.waitForSelector('[data-testid=recheck-start]', { timeout: 15000 });
+  ok('H-atraso', 'consulta falha após o prazo: «Verificar de novo», sem abrir outro checkout', (await sessions(u.CID)).length === 1 && /Nenhuma nova cobrança/.test(await txt(u.page, 'pending-note-start')));
+  await P('/stripe-fail', '?retrieve=false');
+  await u.page.click('[data-testid=recheck-start]'); await u.page.waitForTimeout(1200); await reload(u.page);
+  ok('H-atraso', 'consulta volta: aprende que está paga → «A confirmar o pagamento…»', /A confirmar o pagamento/.test(await txt(u.page, 'recheck-start')) && /não será cobrado outra vez/i.test(await txt(u.page, 'pending-note-start')));
+  await P('/stripe-fail', '?retrieve=true');
+  await u.page.click('[data-testid=recheck-start]'); await u.page.waitForTimeout(1200); await reload(u.page);
+  ok('H-atraso', 'consulta falha outra vez: NÃO regride para «incerto» (continua «a confirmar o pagamento»)', /A confirmar o pagamento/.test(await txt(u.page, 'recheck-start')) && (await sessions(u.CID)).length === 1);
+  await shot(u.page, 'H1-pagamento-por-confirmar');
+  rr = await A('POST', '/billing/create-checkout-session', { plan_id: 'start' }, u.T);
+  ok('H-atraso', 'API também recusa nova compra (409 payment_being_confirmed)', rr.s === 409 && rr.b.detail.code === 'payment_being_confirmed');
+  await P('/stripe-fail', '?retrieve=false');
+  const late2 = await P(`/checkout/${sH}/pay`, '?force=1');
+  ok('H-atraso', 'o webhook chega: Start ativado uma só vez e reserva libertada', late2.webhook && late2.webhook.activated === 'start');
+  await reload(u.page);
+  ok('H-atraso', 'Start ativo, sem botões de compra; 1 só sessão em todo o percurso', await vis(u.page, 'current-start') && !(await vis(u.page, 'recheck-start')) && (await sessions(u.CID)).length === 1);
+
+  // ── I. Repetição sem resposta + listagem vazia/falhada após «prazo»: continua reservado ────────────
+  u = await newUser();
+  await P('/stripe-script', '?mode=lost_response');
+  await u.page.click('[data-testid=request-start]'); await u.page.waitForSelector('[data-testid=recheck-start]');
+  await P('/stripe-fail', '?replay=true&list_empty=true');
+  await P(`/company/${u.CID}/age-attempt`);
+  for (let i = 0; i < 2; i++) { await u.page.click('[data-testid=recheck-start]'); await u.page.waitForTimeout(800); }
+  rr = await A('POST', '/billing/create-checkout-session', { plan_id: 'start' }, u.T);
+  ok('I-listagem-vazia', 'repetição sem resposta + listagem vazia + prazo passado: bloqueado, 1 sessão no Stripe', rr.s === 409 && (await sessions(u.CID)).length === 1);
+  await P('/stripe-fail', '?list=true');
+  await u.page.click('[data-testid=recheck-start]'); await u.page.waitForTimeout(800);
+  rr = await A('POST', '/billing/create-checkout-session', { plan_id: 'start' }, u.T);
+  ok('I-listagem-vazia', 'listagem a falhar: continua bloqueado', rr.s === 409 && (await sessions(u.CID)).length === 1);
+  await P('/stripe-fail', '');                                                     // tudo volta
+  await u.page.click('[data-testid=recheck-start]'); await u.page.waitForTimeout(1000); await reload(u.page);
+  ok('I-listagem-vazia', 'Stripe de volta: a verificação encontra a sessão real e retoma-a (sem criar outra)', await vis(u.page, 'resume-start') || await vis(u.page, 'recheck-start'));
+  const sI = (await sessions(u.CID))[0];
+  await P(`/checkout/${sI.id}/set-status`, '?status=expired');
+  const vI = await A('POST', '/billing/verify-checkout', {}, u.T);
+  await reload(u.page);
+  ok('I-listagem-vazia', 'prova positiva (sessão «expired» no Stripe): verificar liberta e a UI volta a «Comprar»', vI.b.results[0].outcome === 'released' && vI.b.can_buy === true && await vis(u.page, 'request-start'));
+  ok('I-listagem-vazia', 'verificar nunca abriu compra nova (continua 1 sessão)', (await sessions(u.CID)).length === 1);
 
   ok('geral', 'sem erros de página', pageErrors.length === 0, pageErrors.slice(0, 2).join('|'));
   await browser.close();

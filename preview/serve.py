@@ -112,7 +112,7 @@ FAKE_SESSIONS = {}
 
 
 FAKE_STATUS = {}          # sid -> open | complete | expired   (como o Stripe)
-FAKE_FAIL = {"retrieve": False, "expire": False, "create": False, "list": False}   # falhas simuladas (estado incerto)
+FAKE_FAIL = {"retrieve": False, "expire": False, "create": False, "list": False, "list_empty": False, "replay": False}   # falhas simuladas (estado incerto)
 FAKE_SCRIPT = []          # modos para as próximas criações: lost_response | fail_before | reject | server_error | idem_conflict
 FAKE_IDEM = {}            # chave de idempotência -> {body, session, error}  (o Stripe real guarda ≥ 24 h)
 
@@ -121,6 +121,8 @@ def _fake_create(**kw):
     key = kw.get("idempotency_key")
     body = json.dumps({k: v for k, v in kw.items() if k not in ("api_key", "idempotency_key")}, sort_keys=True, default=str)
     seen = FAKE_IDEM.get(key)
+    if seen and FAKE_FAIL["replay"]:   # a repetição não obtém resposta (indeterminado)
+        raise stripe.APIConnectionError("sem ligação na repetição (simulado)")
     if seen:   # mesma chave: devolve o resultado guardado; parâmetros diferentes → erro de idempotência
         if seen["body"] != body:
             raise stripe.IdempotencyError("parâmetros diferentes para a mesma chave", http_status=400)
@@ -155,7 +157,7 @@ def _fake_list(**kw):
     if FAKE_FAIL["list"]:
         raise stripe.APIConnectionError("sem ligação (simulado)")
     data = []
-    for sid in FAKE_SESSIONS:
+    for sid in (FAKE_SESSIONS if not FAKE_FAIL["list_empty"] else []):    # listagem vazia/incompleta não prova nada
         data.append({"id": sid, "url": f"{ORIGIN}/__preview__/checkout/{sid}", "status": FAKE_STATUS[sid],
                      "metadata": FAKE_SESSIONS[sid].get("metadata") or {}, "created": 0})
     return {"data": data, "has_more": False}
@@ -237,9 +239,9 @@ async def preview_expire(company_id: str):
 
 
 @app.post("/__preview__/stripe-fail")
-async def stripe_fail(retrieve: bool = False, expire: bool = False, create: bool = False, list: bool = False):
-    """Só na prévia: faz as chamadas «consultar/expirar/recusar criação/listar» do Stripe falso falhar."""
-    FAKE_FAIL.update({"retrieve": retrieve, "expire": expire, "create": create, "list": list})
+async def stripe_fail(retrieve: bool = False, expire: bool = False, create: bool = False, list: bool = False, list_empty: bool = False, replay: bool = False):
+    """Só na prévia: faz as chamadas «consultar/expirar/recusar criação/listar/repetir» do Stripe falso falhar (list_empty: listagem vazia)."""
+    FAKE_FAIL.update({"retrieve": retrieve, "expire": expire, "create": create, "list": list, "list_empty": list_empty, "replay": replay})
     return FAKE_FAIL
 
 
@@ -262,10 +264,20 @@ async def restart_state():
 
 @app.post("/__preview__/company/{company_id}/age-attempt")
 async def age_attempt(company_id: str):
-    """Só na prévia: faz passar o expires_at enviado ao Stripe (+ folga) para a tentativa por reconciliar."""
-    past = int(time.time()) - 3600
-    r = await server.raw_db.checkout_attempts.update_many({"company_id": company_id, "session_id": None, "status": "creating"}, {"$set": {"stripe_expires_at": past}})
-    return {"aged": r.modified_count}
+    """Só na prévia: «passa o tempo» (prazo local, janela de idempotência, TTL) SEM qualquer prova do Stripe — não liberta nada."""
+    old = (datetime.now(timezone.utc) - timedelta(hours=48)).isoformat()
+    a = await server.raw_db.checkout_attempts.update_many({"company_id": company_id}, {"$set": {"created_at": old}})
+    l = await server.raw_db.checkout_locks.update_many({"company_id": company_id}, {"$set": {"created_at": old, "expires_at": old}})
+    return {"attempts": a.modified_count, "locks": l.modified_count}
+
+
+@app.post("/__preview__/checkout/{sid}/set-status")
+async def set_status(sid: str, status: str):
+    """Só na prévia: o Stripe falso passa a mostrar a sessão como open | complete | expired (ex.: paga, webhook ainda não chegou)."""
+    if sid not in FAKE_STATUS or status not in ("open", "complete", "expired"):
+        return JSONResponse({"detail": "inválido"}, status_code=400)
+    FAKE_STATUS[sid] = status
+    return {"sid": sid, "status": status}
 
 
 @app.post("/__preview__/checkout/{sid}/age")

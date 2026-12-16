@@ -210,6 +210,50 @@ def create_superadmin_router(db, get_current_user, raw_db):
         logger.info("SuperAdmin %s ativou plano %s para a empresa %s", user.get("email"), key, company_id)
         return {"success": True, "subscription": sub, "message": f"Plano {key.upper()} ativado (manual, sem cobrança)"}
 
+    class CheckoutResolveInput(BaseModel):
+        decision: str                      # "not_paid_confirmed" | "adopt_session"
+        note: str                          # o que foi verificado no painel do Stripe (obrigatório, fica em auditoria)
+        session_id: Optional[str] = None   # para adopt_session
+
+    @superadmin_router.get("/checkout-attempts")
+    async def list_checkout_attempts(company_id: Optional[str] = None, user=Depends(require_superadmin)):
+        """Compras em aberto/por esclarecer (reservas) com a última verificação e as últimas linhas de auditoria."""
+        flt = {"company_id": company_id} if company_id else {}
+        locks = await raw_db.checkout_locks.find(flt, {"_id": 0}).to_list(200)
+        out = []
+        for lk in locks:
+            audit = await raw_db.checkout_audit.find({"attempt_id": lk.get("attempt_id")}, {"_id": 0}).sort("at", -1).to_list(20)
+            out.append({**lk, "audit": audit})
+        return {"count": len(out), "open": out}
+
+    @superadmin_router.post("/checkout-attempts/{attempt_id}/resolve")
+    async def resolve_checkout_attempt(attempt_id: str, input: CheckoutResolveInput, user=Depends(require_superadmin)):
+        """
+        Resolução MANUAL e auditada de uma compra que o sistema não consegue provar sozinho. O Super Admin
+        confirma no painel do Stripe que NÃO houve (nem pode haver) pagamento → liberta; ou indica a sessão real.
+        Nada é ativado aqui: a ativação continua a vir só do pagamento confirmado (webhook).
+        """
+        import checkout_guard as guard
+        if len((input.note or "").strip()) < 10:
+            raise HTTPException(status_code=400, detail="Indique na nota o que verificou no painel do Stripe (mín. 10 caracteres)")
+        lock = await raw_db.checkout_locks.find_one({"attempt_id": attempt_id})
+        if not lock:
+            raise HTTPException(status_code=404, detail="Não há compra em aberto com esse identificador")
+        actor = user.get("email")
+        if input.decision == "not_paid_confirmed":
+            await guard.audit(raw_db, lock, "manual_resolution", "not_paid_confirmed", actor, note=input.note.strip()[:500])
+            await guard.release(raw_db, lock["company_id"], lock["plan"], lock.get("session_id"), "resolved_not_paid_manual", attempt_id, actor)
+            return {"released": True}
+        if input.decision == "adopt_session":
+            sid = (input.session_id or "").strip()
+            if not sid:
+                raise HTTPException(status_code=400, detail="session_id em falta")
+            await raw_db.checkout_attempts.update_one({"attempt_id": attempt_id}, {"$set": {"session_id": sid}})
+            await raw_db.checkout_locks.update_one({"_id": lock["_id"]}, {"$set": {"session_id": sid, "state": "uncertain"}})
+            await guard.audit(raw_db, {**lock, "session_id": sid}, "manual_resolution", "adopt_session", actor, note=input.note.strip()[:500])
+            return {"adopted": sid, "next": "o utilizador/Super Admin pode usar «Verificar de novo» para obter o estado no Stripe"}
+        raise HTTPException(status_code=400, detail="decision inválida (not_paid_confirmed | adopt_session)")
+
     @superadmin_router.put("/companies/{company_id}/status")
     async def set_company_status(company_id: str, input: CompanyStatusInput, user=Depends(require_superadmin)):
         """Ativa ou suspende uma empresa cliente."""

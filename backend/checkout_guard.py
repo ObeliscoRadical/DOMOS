@@ -1,21 +1,23 @@
 """
 Prevenção de cobrança duplicada (Stripe Checkout, pagamento único).
 
-Regras (todas aplicadas no SERVIDOR; a interface só as reflete):
-  • No máximo UMA compra em aberto por empresa e por grupo: «start» e «extra» (Pro/Complete são alternativas).
-    A reserva é um documento com ``_id`` único em ``checkout_locks``: pedidos simultâneos retomam a mesma sessão.
-  • IDENTIDADE ESTÁVEL DA TENTATIVA: antes de falar com o Stripe, grava-se em ``checkout_attempts`` a tentativa
-    (``attempt_id``, ``idempotency_key`` e TODOS os parâmetros que serão enviados, incluindo ``expires_at``). A mesma
-    chave e os mesmos parâmetros são usados em qualquer repetição, por isso o Stripe devolve a MESMA sessão.
-  • RESULTADO INDETERMINADO (timeout, ligação perdida, 5xx, 409 de idempotência, falha a gravar o retorno, reinício
-    do processo): a reserva e a tentativa ficam; «sem session_id» NÃO significa «sem compra». Nunca se abre uma 2.ª
-    sessão até reconciliar a 1.ª:  (1) repetir o pedido com a mesma chave (só dentro da janela de idempotência);
-    (2) procurar no Stripe a sessão com o nosso ``attempt_id``; (3) só quando o ``expires_at`` que enviámos (+ folga)
-    já passou é que nenhuma sessão desta tentativa pode ser paga e a reserva é libertada.
-  • REJEIÇÃO DEFINITIVA (400/401/403/404/422/429 do Stripe: pedido recusado, nada criado) liberta a reserva.
-  • Cancelar fecha a sessão no Stripe e só liberta com confirmação. Reserva caducada → consulta o Stripe antes de
-    abrir outra. Estado desconhecido → 409, nenhuma cobrança nova.
-  • O webhook valida ainda: 2.º Start pago / extra de sessão sobreposta → ``needs_review`` sem ativar nada.
+PRINCÍPIO: só se permite nova compra do mesmo grupo (start | extra) com PROVA POSITIVA de que a anterior não pode vir a
+ser paga: (a) o Stripe mostra a sessão em estado terminal não pago («expired», ou fechada por nós com sucesso),
+(b) rejeição DEFINITIVA da criação, (c) nunca chegou a ser enviada (a tentativa nem foi gravada) ou (d) resolução manual
+auditada por um Super Admin. O PASSAR DO TEMPO não é prova: um prazo local ou a ausência de resposta, uma listagem vazia
+ou incompleta, um timeout, um conflito de idempotência ou um pagamento por confirmar PRESERVAM a reserva.
+
+Mecânica:
+  • Reserva atómica por empresa+grupo (``checkout_locks``, ``_id`` único): pedidos repetidos/simultâneos retomam a sessão.
+  • Identidade estável: antes de chamar o Stripe grava-se a tentativa (``attempt_id``, ``idempotency_key``, parâmetros exatos).
+    Repetições usam a mesma chave e parâmetros (janela de idempotência 23 h). Sem ``expires_at`` no pedido: a repetição
+    nunca fica impossível por um prazo nosso.
+  • Reconciliação (``reconcile``/``verify``): repetir com a mesma chave → procurar por ``attempt_id`` → consultar a sessão.
+    Só uma prova positiva liberta; caso contrário a reserva fica, com ``last_check`` e uma linha em ``checkout_audit``.
+  • Conhecimento nunca regride: ``paid_pending`` não é rebaixado por uma consulta que falha; ``session_id`` conhecido
+    não é apagado; um erro numa repetição não sobrescreve o que já se sabia da tentativa anterior.
+  • Webhook: ``checkout.session.expired`` (assinado) é prova positiva; pagamento ativa uma só vez (2.º Start / extra
+    sobreposto → ``needs_review``).
 """
 import asyncio
 import logging
@@ -30,7 +32,6 @@ logger = logging.getLogger(__name__)
 
 GROUP = {"start": "start", "pro": "extra", "complete": "extra"}
 IDEMPOTENCY_WINDOW = 23 * 3600     # o Stripe garante ≥ 24 h; usamos 23 h de margem
-EXPIRY_GRACE = 300                 # folga após o expires_at enviado, antes de dar a tentativa por inexistente/inútil
 YOUNG_CREATION = 10                # segundos: criação recente que pode estar a decorrer noutro processo
 _INFLIGHT: set = set()             # tentativas a ser criadas NESTE processo agora
 
@@ -62,7 +63,8 @@ def _public(lock: Optional[dict]) -> Optional[dict]:
     if not lock:
         return None
     return {"plan": lock.get("plan"), "state": lock.get("state"), "url": lock.get("url"),
-            "expires_at": lock.get("expires_at"), "session_id": lock.get("session_id")}
+            "expires_at": lock.get("expires_at"), "session_id": lock.get("session_id"),
+            "attempt_id": lock.get("attempt_id"), "last_check": lock.get("last_check"), "checks": lock.get("checks", 0)}
 
 
 async def pending_for_company(raw_db, company_id: str) -> list:
@@ -84,10 +86,18 @@ def _age_seconds(iso: Optional[str]) -> float:
         return 1e9
 
 
-def classify_error(exc: Exception) -> str:
-    """'definitive' = o Stripe recusou o pedido e NADA foi criado; 'indeterminate' = pode ter sido criado."""
+def classify_error(exc: Exception, replay: bool = False) -> str:
+    """
+    'definitive' = o Stripe recusou o pedido e NADA foi criado; 'indeterminate' = pode ter sido criado.
+    Numa REPETIÇÃO (replay=True) só um 400/404/422 de pedido inválido conta: autenticação, permissões ou
+    limite de pedidos na repetição nada dizem sobre o pedido original.
+    """
     import stripe
     if isinstance(exc, getattr(stripe, "IdempotencyError", ())):
+        return "indeterminate"
+    if replay:
+        if isinstance(exc, getattr(stripe, "InvalidRequestError", ())) and getattr(exc, "http_status", None) in (None, 400, 404, 422):
+            return "definitive"
         return "indeterminate"
     definitive = tuple(getattr(stripe, n) for n in ("InvalidRequestError", "AuthenticationError", "PermissionError", "RateLimitError") if hasattr(stripe, n))
     if isinstance(exc, definitive):
@@ -97,33 +107,73 @@ def classify_error(exc: Exception) -> str:
     return "indeterminate"
 
 
-async def stripe_close(stripe, api_key: str, session_id: str) -> str:
-    """Fecha uma sessão no Stripe. Devolve 'closed' | 'paid' | 'unknown' (nunca assume)."""
+async def check_session(stripe, api_key: str, session_id: str, close: bool = False):
+    """
+    Estado da sessão no Stripe. Devolve (veredicto, detalhe):
+      'terminal_unpaid'  — expirada (ou fechada agora por nós, confirmado): PROVA de que não pode ser paga;
+      'paid_pending'     — concluída (paga ou a aguardar liquidação): preservar, o webhook ativa;
+      'open'             — ainda aberta;
+      'unknown'          — qualquer erro/estado desconhecido: NÃO é prova de nada.
+    """
     try:
         s = await asyncio.to_thread(stripe.checkout.Session.retrieve, session_id, api_key=api_key)
         status = s["status"]
     except Exception as e:
         logger.error("Stripe retrieve falhou (%s): estado incerto", type(e).__name__)
-        return "unknown"
+        return "unknown", {"error": type(e).__name__}
     if status == "expired":
-        return "closed"
+        return "terminal_unpaid", {"status": status}
     if status == "complete":
-        return "paid"
+        return "paid_pending", {"status": status}
     if status != "open":
-        return "unknown"
+        return "unknown", {"status": str(status)}
+    if not close:
+        return "open", {"status": status}
     try:
-        await asyncio.to_thread(stripe.checkout.Session.expire, session_id, api_key=api_key)
-        return "closed"
+        r = await asyncio.to_thread(stripe.checkout.Session.expire, session_id, api_key=api_key)
+        if r["status"] == "expired":
+            return "terminal_unpaid", {"status": "expired", "closed_by": "us"}
     except Exception as e:
         logger.error("Stripe expire falhou (%s): estado incerto", type(e).__name__)
-        try:
-            s = await asyncio.to_thread(stripe.checkout.Session.retrieve, session_id, api_key=api_key)
-            return "paid" if s["status"] == "complete" else ("closed" if s["status"] == "expired" else "unknown")
-        except Exception:
-            return "unknown"
+    try:   # o fecho pode ter falhado porque o pagamento entrou: reconsultar
+        s = await asyncio.to_thread(stripe.checkout.Session.retrieve, session_id, api_key=api_key)
+        if s["status"] == "expired":
+            return "terminal_unpaid", {"status": "expired"}
+        if s["status"] == "complete":
+            return "paid_pending", {"status": "complete"}
+        return "unknown", {"status": str(s["status"])}
+    except Exception as e:
+        return "unknown", {"error": type(e).__name__}
 
 
-async def release(raw_db, company_id: str, plan: str, session_id: Optional[str], status: str, attempt_id: Optional[str] = None):
+async def audit(raw_db, ref: dict, action: str, outcome: str, actor: str = "sistema", **detail):
+    """Linha de auditoria de cada verificação/decisão sobre uma compra (checkout_audit)."""
+    try:
+        await raw_db.checkout_audit.insert_one({
+            "at": now_dt().isoformat(), "company_id": ref.get("company_id"), "plan": ref.get("plan"),
+            "attempt_id": ref.get("attempt_id"), "session_id": ref.get("session_id"),
+            "action": action, "outcome": outcome, "actor": actor, "detail": detail})
+    except Exception as e:   # a auditoria nunca decide; falhar aqui não liberta nada
+        logger.error("Auditoria de checkout não gravada (%s)", type(e).__name__)
+
+
+async def mark(raw_db, lock: dict, state: str, outcome: str, actor: str = "sistema", **detail):
+    """
+    Regista a última verificação e o estado da reserva SEM regredir o conhecimento:
+    ``paid_pending`` nunca é rebaixado por uma consulta que falha ou fica indeterminada.
+    """
+    lid = lock["_id"]
+    await raw_db.checkout_locks.update_one({"_id": lid}, {
+        "$set": {"last_check": {"at": now_dt().isoformat(), "outcome": outcome, "detail": detail}}, "$inc": {"checks": 1}})
+    extra = {"unresolved": True} if state == "creating" else {}
+    if state == "paid_pending":
+        await raw_db.checkout_locks.update_one({"_id": lid}, {"$set": {"state": "paid_pending", **extra}})
+    else:
+        await raw_db.checkout_locks.update_one({"_id": lid, "state": {"$ne": "paid_pending"}}, {"$set": {"state": state, **extra}})
+    await audit(raw_db, lock, "check", outcome, actor, state=state, **detail)
+
+
+async def release(raw_db, company_id: str, plan: str, session_id: Optional[str], status: str, attempt_id: Optional[str] = None, actor: str = "sistema"):
     """Liberta a reserva (só se pertencer a esta sessão/tentativa) e regista o estado da tentativa."""
     if session_id or attempt_id:
         flt = {"session_id": session_id} if session_id else {"attempt_id": attempt_id}
@@ -136,7 +186,10 @@ async def release(raw_db, company_id: str, plan: str, session_id: Optional[str],
     flt = {"_id": lock_id(company_id, plan)}
     if owners:
         flt["$or"] = owners
-    await raw_db.checkout_locks.delete_one(flt)
+    res = await raw_db.checkout_locks.delete_one(flt)
+    if res.deleted_count:
+        await audit(raw_db, {"company_id": company_id, "plan": plan, "attempt_id": attempt_id, "session_id": session_id},
+                    "release", status, actor)
 
 
 async def save_session(raw_db, lock_id_: str, attempt_id: str, session) -> None:
@@ -151,7 +204,10 @@ async def create_session(stripe, api_key: str, params: dict, idempotency_key: st
 
 
 async def _find_by_attempt(stripe, api_key: str, att: dict):
-    """Procura no Stripe a sessão desta tentativa (metadata.attempt_id). Devolve (sessão|None, consulta_ok)."""
+    """
+    Procura no Stripe a sessão desta tentativa (metadata.attempt_id). Devolve (sessão|None, completa).
+    ``completa`` só é verdadeiro se TODAS as páginas foram lidas sem erro; mesmo assim «não encontrada» não prova nada.
+    """
     created_ts = int(datetime.fromisoformat(att["created_at"]).timestamp()) - 120
     start_after = None
     try:
@@ -168,34 +224,54 @@ async def _find_by_attempt(stripe, api_key: str, att: dict):
                 except (KeyError, TypeError):
                     continue
             if not page["has_more"] or not data:
-                break
+                return None, not page["has_more"]
             start_after = data[-1]["id"]
-        return None, True
+        return None, False     # páginas a mais: incompleta
     except Exception as e:
         logger.error("Stripe list falhou (%s): não reconciliado", type(e).__name__)
         return None, False
 
 
-async def reconcile(raw_db, stripe, api_key: str, lock: dict):
+async def _apply_verdict(raw_db, lock: dict, verdict: str, detail: dict, actor: str):
+    """Traduz o veredicto sobre uma sessão CONHECIDA. Só 'terminal_unpaid' liberta."""
+    sid, attempt_id = lock.get("session_id"), lock.get("attempt_id")
+    if verdict == "terminal_unpaid":
+        await release(raw_db, lock["company_id"], lock["plan"], sid, "expired", attempt_id, actor)
+        return "released", None
+    if verdict == "paid_pending":
+        await mark(raw_db, lock, "paid_pending", "paid_pending", actor, **detail)
+        return "paid", await raw_db.checkout_locks.find_one({"_id": lock["_id"]})
+    if verdict == "open":
+        await mark(raw_db, lock, "ready", "open", actor, **detail)
+        return "ready", await raw_db.checkout_locks.find_one({"_id": lock["_id"]})
+    await mark(raw_db, lock, "uncertain", "unknown", actor, **detail)     # não rebaixa paid_pending
+    cur = await raw_db.checkout_locks.find_one({"_id": lock["_id"]})
+    return ("paid" if cur and cur.get("state") == "paid_pending" else "unresolved"), cur
+
+
+async def reconcile(raw_db, stripe, api_key: str, lock: dict, actor: str = "sistema"):
     """
-    Reconcilia uma tentativa cuja criação ficou sem resultado gravado. Devolve (resultado, lock):
-    'ready' (sessão conhecida e aberta) | 'paid' | 'released' (provadamente inexistente/inutilizável) | 'unresolved'.
-    Nunca liberta só por faltar session_id.
+    Reconcilia uma compra por esclarecer. Devolve (resultado, lock):
+    'ready' | 'paid' (concluída/por confirmar) | 'released' (prova positiva) | 'unresolved' (NÃO liberta).
     """
-    company_id, plan, attempt_id = lock["company_id"], lock["plan"], lock.get("attempt_id")
+    attempt_id = lock.get("attempt_id")
     att = await raw_db.checkout_attempts.find_one({"attempt_id": attempt_id}, {"_id": 0}) if attempt_id else None
     if not att:
         # a reserva foi tomada mas a tentativa nunca chegou a ser gravada → nenhum pedido foi enviado ao Stripe
-        await raw_db.checkout_locks.delete_one({"_id": lock["_id"]})
+        res = await raw_db.checkout_locks.delete_one({"_id": lock["_id"]})
+        if res.deleted_count:
+            await audit(raw_db, lock, "release", "never_sent", actor)
         return "released", None
-    if att.get("session_id"):                       # o retorno chegou a ser gravado na tentativa
-        sess = {"id": att["session_id"], "url": att.get("url")}
-        await raw_db.checkout_locks.update_one({"_id": lock["_id"]}, {"$set": {"state": "ready", "session_id": sess["id"], "url": sess["url"]}})
-        return "ready", await raw_db.checkout_locks.find_one({"_id": lock["_id"]})
-    exp = att.get("stripe_expires_at")
-    now_ts = now_dt().timestamp()
-    # 1) repetir com a MESMA chave e parâmetros: o Stripe devolve a sessão original (ou cria-a uma só vez)
-    if exp and now_ts < exp and _age_seconds(att["created_at"]) < IDEMPOTENCY_WINDOW:
+    known_sid = att.get("session_id") or lock.get("session_id")
+    if known_sid:                                   # já conhecemos a sessão: o que falta é o seu estado
+        if not lock.get("session_id"):
+            await raw_db.checkout_locks.update_one({"_id": lock["_id"]}, {"$set": {"session_id": known_sid, "url": att.get("url")}})
+            lock = {**lock, "session_id": known_sid, "url": att.get("url")}
+        verdict, detail = await check_session(stripe, api_key, known_sid, close=False)
+        return await _apply_verdict(raw_db, lock, verdict, detail, actor)
+    # 1) repetir com a MESMA chave e parâmetros (só dentro da janela de idempotência)
+    replay_note = "fora_da_janela"
+    if _age_seconds(att["created_at"]) < IDEMPOTENCY_WINDOW:
         _INFLIGHT.add(attempt_id)
         try:
             session = await create_session(stripe, api_key, att["params"], att["idempotency_key"])
@@ -203,36 +279,40 @@ async def reconcile(raw_db, stripe, api_key: str, lock: dict):
                 await save_session(raw_db, lock["_id"], attempt_id, session)
             except Exception as e:
                 logger.error("Reconciliação: sessão obtida mas não gravada (%s)", type(e).__name__)
+                await mark(raw_db, lock, "creating", "replay_ok_not_saved", actor, error=type(e).__name__)
                 return "unresolved", lock
+            await audit(raw_db, {**lock, "session_id": session["id"]}, "check", "replay_ok", actor)
             return "ready", await raw_db.checkout_locks.find_one({"_id": lock["_id"]})
         except Exception as e:
-            if classify_error(e) == "definitive":
-                await release(raw_db, company_id, plan, None, "rejected", attempt_id)
+            if classify_error(e, replay=True) == "definitive":
+                await release(raw_db, lock["company_id"], lock["plan"], None, "rejected", attempt_id, actor)
                 return "released", None
-            logger.error("Reconciliação: repetição sem resultado (%s)", type(e).__name__)
+            replay_note = f"indeterminada:{type(e).__name__}"
         finally:
             _INFLIGHT.discard(attempt_id)
-    # 2) procurar a sessão no Stripe pelo nosso attempt_id
-    found, ok = await _find_by_attempt(stripe, api_key, att)
+    # 2) procurar a sessão pelo attempt_id. Encontrada → estado da sessão; NÃO encontrada/incompleta → nada se prova
+    found, complete = await _find_by_attempt(stripe, api_key, att)
     if found is not None:
         try:
             await save_session(raw_db, lock["_id"], attempt_id, found)
-        except Exception:
+        except Exception as e:
+            await mark(raw_db, lock, "creating", "found_not_saved", actor, error=type(e).__name__)
             return "unresolved", lock
-        st = found["status"]
-        if st == "complete":
-            await raw_db.checkout_locks.update_one({"_id": lock["_id"]}, {"$set": {"state": "paid_pending"}})
-            return "paid", await raw_db.checkout_locks.find_one({"_id": lock["_id"]})
-        if st == "expired":
-            await release(raw_db, company_id, plan, found["id"], "expired", attempt_id)
-            return "released", None
-        return "ready", await raw_db.checkout_locks.find_one({"_id": lock["_id"]})
-    # 3) nenhuma sessão desta tentativa pode estar paga depois do expires_at enviado (+ folga)
-    if exp and now_ts > exp + EXPIRY_GRACE:
-        await release(raw_db, company_id, plan, None, "abandoned_unconfirmed", attempt_id)
-        return "released", None
-    await raw_db.checkout_locks.update_one({"_id": lock["_id"]}, {"$set": {"state": "creating", "unresolved": True}})
-    return "unresolved", lock
+        lock = {**lock, "session_id": found["id"], "url": found.get("url")}
+        verdict = {"complete": "paid_pending", "expired": "terminal_unpaid", "open": "open"}.get(found["status"], "unknown")
+        return await _apply_verdict(raw_db, lock, verdict, {"via": "list", "status": found["status"]}, actor)
+    await mark(raw_db, lock, "creating", "unresolved", actor, replay=replay_note, list_complete=complete, found=False)
+    return "unresolved", await raw_db.checkout_locks.find_one({"_id": lock["_id"]})
+
+
+async def verify(raw_db, stripe, api_key: str, lock: dict, actor: str):
+    """«Verificar de novo» pedido pelo utilizador/Super Admin: reconcilia sem abrir nova compra."""
+    if lock.get("state") == "creating" or not lock.get("session_id"):
+        if lock.get("attempt_id") in _INFLIGHT:
+            return "unresolved", lock
+        return await reconcile(raw_db, stripe, api_key, lock, actor)
+    verdict, detail = await check_session(stripe, api_key, lock["session_id"], close=False)
+    return await _apply_verdict(raw_db, lock, verdict, detail, actor)
 
 
 async def acquire(raw_db, stripe, api_key: str, company_id: str, plan: str):
@@ -265,28 +345,30 @@ async def acquire(raw_db, stripe, api_key: str, company_id: str, plan: str):
             if outcome == "paid":
                 return "block", {"code": "payment_being_confirmed", "pending": _public(new),
                                  "detail": "O pagamento anterior já foi concluído e está a ser confirmado. Não foi iniciada nenhuma nova cobrança."}
-            return "block", {"code": "checkout_creation_unconfirmed", "pending": _public({**lock, "state": "creating"}),
+            return "block", {"code": "checkout_creation_unconfirmed", "pending": _public(new or lock),
                              "detail": "Não foi possível confirmar se a compra anterior chegou a ser criada. Não foi iniciada nenhuma nova cobrança; volte a verificar daqui a pouco."}
-        if lock.get("plan") != plan and not _is_stale(lock) and state != "uncertain":
+        if lock.get("plan") != plan and not _is_stale(lock) and state not in ("uncertain", "paid_pending"):
             return "block", {"code": "other_checkout_open", "pending": _public(lock),
                              "detail": f"Tem uma compra do Domus {lock.get('plan', '').capitalize()} em aberto. Retome-a ou cancele-a antes de iniciar outra."}
         if not _is_stale(lock) and state == "ready":
             return "resume", lock
-        # reserva caducada ou incerta: confirmar no Stripe ANTES de abrir outra (sem session_id nunca se assume fechada)
+        # reserva caducada/incerta/por confirmar: só prova POSITIVA liberta (o prazo local sozinho não prova nada)
         sid = lock.get("session_id")
         if not sid:
             await raw_db.checkout_locks.update_one({"_id": lid}, {"$set": {"state": "creating", "unresolved": True}})
             continue
-        outcome = await stripe_close(stripe, api_key, sid)
-        if outcome == "closed":
+        verdict, detail = await check_session(stripe, api_key, sid, close=True)
+        if verdict == "terminal_unpaid":
             await release(raw_db, company_id, lock.get("plan", plan), sid, "expired", lock.get("attempt_id"))
             continue
-        if outcome == "paid":
-            await raw_db.checkout_locks.update_one({"_id": lock["_id"]}, {"$set": {"state": "paid_pending"}})
-            return "block", {"code": "payment_being_confirmed", "pending": _public({**lock, "state": "paid_pending"}),
+        if verdict == "paid_pending" or lock.get("state") == "paid_pending":
+            await mark(raw_db, lock, "paid_pending", "paid_pending" if verdict == "paid_pending" else "kept_paid_pending", **detail)
+            cur = await raw_db.checkout_locks.find_one({"_id": lock["_id"]})
+            return "block", {"code": "payment_being_confirmed", "pending": _public(cur),
                              "detail": "O pagamento anterior já foi concluído e está a ser confirmado. Não foi iniciada nenhuma nova cobrança."}
-        await raw_db.checkout_locks.update_one({"_id": lock["_id"]}, {"$set": {"state": "uncertain"}})
-        return "block", {"code": "checkout_state_uncertain", "pending": _public({**lock, "state": "uncertain"}),
+        await mark(raw_db, lock, "uncertain", "unknown", **detail)
+        cur = await raw_db.checkout_locks.find_one({"_id": lock["_id"]})
+        return "block", {"code": "checkout_state_uncertain", "pending": _public(cur),
                          "detail": "Não foi possível confirmar o estado da compra anterior. Não foi iniciada nenhuma nova cobrança; volte a verificar daqui a pouco."}
     return "block", {"code": "checkout_busy", "pending": None,
                      "detail": "Há uma compra a ser preparada. Aguarde um instante e tente de novo."}
