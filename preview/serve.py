@@ -21,6 +21,18 @@ ORIGIN = f"http://127.0.0.1:{PORT}"
 OWNER_EMAIL, OWNER_PASS = "owner@example.test", "preview-owner-pass-123"
 WHSEC = "whsec_preview_local_only"
 
+# Modo SANDBOX (opt-in): Stripe REAL em modo de teste, o resto continua fictício/isolado (Mongo em memória, IA e
+# canais de saída falsos). As chaves vêm do ambiente da PESSOA que corre (nunca do chat nem do repositório).
+SANDBOX = os.environ.get("PREVIEW_STRIPE") == "sandbox"
+_SB = {}
+if SANDBOX:
+    _sk, _wh = os.environ.get("STRIPE_SECRET_KEY", ""), os.environ.get("STRIPE_WEBHOOK_SECRET", "")
+    if not _sk.startswith(("sk_test_", "rk_test_")):
+        sys.exit("SANDBOX recusado: STRIPE_SECRET_KEY em falta ou não é de TESTE (tem de começar por sk_test_ ou rk_test_). Chaves live são sempre recusadas.")
+    if not _wh.startswith("whsec_"):
+        sys.exit("SANDBOX recusado: STRIPE_WEBHOOK_SECRET em falta (whsec_… do `stripe listen` ou do endpoint de teste).")
+    _SB = {"STRIPE_SECRET_KEY": _sk, "STRIPE_WEBHOOK_SECRET": _wh}
+
 for k in list(os.environ):          # nunca herdar segredos reais do ambiente
     if k.startswith(("STRIPE_", "VAPID_", "TELEGRAM_", "GOOGLE_")) or k in ("MANAGER_BOT_TOKEN", "PONTO_BOT_TOKEN", "EMERGENT_EMAIL_KEY", "EMERGENT_LLM_KEY", "MONGO_URL", "ADMIN_EMAIL", "ADMIN_PASSWORD"):
         os.environ.pop(k)
@@ -37,6 +49,7 @@ os.environ.update({
     "TELEGRAM_ADMIN_CHAT_ID": "0", "EMERGENT_EMAIL_KEY": "preview-fake-email-key",
     "VAPID_PRIVATE_KEY": "preview-fake", "VAPID_PUBLIC_KEY": "preview-fake-public",
 })
+os.environ.update(_SB)              # sandbox: só as duas variáveis do Stripe de TESTE, validadas acima
 
 import motor.motor_asyncio as _motor
 from mongomock_motor import AsyncMongoMockClient
@@ -177,14 +190,31 @@ def _fake_expire(sid, **kw):
     FAKE_STATUS[sid] = "expired"
     return {"id": sid, "status": "expired"}
 
-stripe.checkout.Session.create = staticmethod(_fake_create)
-stripe.checkout.Session.retrieve = staticmethod(_fake_retrieve)
-stripe.checkout.Session.expire = staticmethod(_fake_expire)
-stripe.checkout.Session.list = staticmethod(_fake_list)
+if not SANDBOX:   # em sandbox o SDK real fala com o Stripe de TESTE
+    stripe.checkout.Session.create = staticmethod(_fake_create)
+    stripe.checkout.Session.retrieve = staticmethod(_fake_retrieve)
+    stripe.checkout.Session.expire = staticmethod(_fake_expire)
+    stripe.checkout.Session.list = staticmethod(_fake_list)
 
 from fastapi import Request  # noqa: E402
 from fastapi.responses import HTMLResponse, JSONResponse  # noqa: E402
 app = server.app
+
+
+@app.get("/__sandbox__/status")
+async def sandbox_status():
+    """Estado seguro do modo sandbox (nunca devolve chaves): rota do webhook, eventos aceites e contadores."""
+    if not SANDBOX:
+        return JSONResponse({"sandbox": False, "stripe": "simulado localmente"})
+    raw = server.raw_db
+    return {"sandbox": True, "stripe_key_mode": "test", "webhook_secret_configured": True,
+            "webhook_url_local": f"{ORIGIN}/api/billing/webhook",
+            "events_accepted": ["checkout.session.completed", "checkout.session.async_payment_succeeded", "checkout.session.expired"],
+            "events_ignored_with_200": "qualquer outro tipo",
+            "stripe_payments": await raw.stripe_payments.count_documents({}),
+            "needs_review": await raw.stripe_payments.count_documents({"status": "needs_review"}),
+            "open_checkout_locks": await raw.checkout_locks.count_documents({}),
+            "companies": await raw.companies.count_documents({})}
 
 
 @app.get("/__preview__/checkout/{sid}", response_class=HTMLResponse)
@@ -363,4 +393,6 @@ class StripCSP:
 if __name__ == "__main__":
     import uvicorn
     print(f"\n  Prévia Domus (TESTE, dados fictícios) → {ORIGIN}\n  Super Admin: {OWNER_EMAIL} / {OWNER_PASS}\n")
+    if SANDBOX:
+        print(f"  MODO SANDBOX: Stripe REAL em modo de teste (nunca live).\n  Webhook local: {ORIGIN}/api/billing/webhook   Estado: {ORIGIN}/__sandbox__/status\n")
     uvicorn.run(StripCSP(app), host="127.0.0.1", port=PORT, log_level="warning")
