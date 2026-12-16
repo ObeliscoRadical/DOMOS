@@ -70,6 +70,8 @@ const same = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].s
   ok('1-cadastro', 'cartão Pro mostra +14,90 € e 4 módulos, só informação', /14,90/.test(proTxt) && /4 módulos/.test(proTxt));
   const completeTxt = await page.innerText('[data-testid=plan-card-complete]');
   ok('1-cadastro', 'cartão Complete mostra +29,90 € e 8 módulos, só informação', /29,90/.test(completeTxt) && /8 módulos/.test(completeTxt));
+  ok('1-cadastro', 'menu lateral só com «Planos & Subscrição» (sem funções do app)', await vis('sidebar-start-pending') && (await cnt('nav-orcamentos')) === 0 && (await cnt('nav-despesas')) === 0 && (await cnt('nav-contabilista')) === 0);
+  ok('1-cadastro', 'módulos de IA de Pro/Complete aparecem com cadeado (não com visto)', (await page.locator('[data-testid=plan-card-pro] [data-testid^=module-] svg.lucide-lock').count()) === 4 && (await page.locator('[data-testid=plan-card-complete] [data-testid^=module-] svg.lucide-lock').count()) === 8);
   // nenhuma função do app abre
   for (const r of ['/', '/orcamentos', '/propostas', '/despesas', '/faturas', '/contabilista', '/cfo-virtual', '/analise-bancaria', '/materiais', '/definicoes']) {
     await page.goto(BASE + r); await page.waitForTimeout(900);
@@ -114,11 +116,13 @@ const same = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].s
   const bud = await A('POST', '/budgets', { title: 'Orçamento Manual Aceitação', client_name: 'Cliente Fictício', client_phone: '910000000', items: [{ category: 'Cabos', name: 'Cabo 3x2.5', unit: 'm', quantity: 20, unit_cost: 1.5, margin: 0.6 }] }, T);
   ok('2-start', 'criar orçamento manual no Start', bud.s === 200, bud.s); const BID = bud.b && bud.b.id;
   await page.goto(BASE + '/'); await page.waitForSelector('[data-testid=dashboard-page]', { timeout: 10000 });
+  ok('2-start', 'UI: menu lateral completo depois do Start', !(await vis('sidebar-start-pending')) && (await cnt('nav-orcamentos')) === 1);
   ok('2-start', 'UI: Dashboard abre depois do Start', true); await shot('2c-dashboard-start');
   await page.goto(BASE + '/contabilista'); await page.waitForSelector('[data-testid=contabilista-page]'); await page.click('[data-testid=tab-chat]'); await page.waitForTimeout(600);
   ok('2-start', 'UI: Contabilista IA (separador Chat) mostra cadeado, sem campo de conversa', await vis('locked-contabilista_ia'));
   await shot('2d-ia-bloqueada-no-start');
   await page.goto(BASE + '/planos'); await page.waitForSelector('[data-testid=planos-page]');
+  ok('2-start', 'módulos de IA de Pro/Complete deixam de ter cadeado nos cartões (são oferta ativável)', (await page.locator('[data-testid=plan-card-pro] [data-testid^=module-] svg.lucide-check').count()) === 4);
   ok('2-start', 'Pro/Complete passam a ter botão «Comprar»', await vis('request-pro') && await vis('request-complete') && !(await vis('locked-pro')) && !(await vis('locked-complete')));
   ok('2-start', 'Start: sem botão de compra (não se cobra outra vez)', (await cnt('request-start')) === 0 && await vis('current-start'));
   const again = await A('POST', '/billing/create-checkout-session', { plan_id: 'start' }, T);

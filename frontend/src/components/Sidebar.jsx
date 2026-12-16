@@ -77,6 +77,7 @@ export default function Sidebar({ open = false }) {
   const location = useLocation();
   const navigate = useNavigate();
   const { user, logout } = useAuth();
+  const startPending = user && user.company_has_plan !== true && !user.is_superadmin;   // Start por pagar: só a cobrança
   const { branding } = useBranding();
   const { hasActivity, displayName, isMultiService, activities } = useIndustry();
   const { country, countryConfig } = useCountry();
@@ -118,6 +119,17 @@ export default function Sidebar({ open = false }) {
         </div>
       </div>
 
+      {startPending ? (
+        <nav className="flex-1 p-4 space-y-3 overflow-y-auto" data-testid="sidebar-start-pending">
+          <Link to="/planos" data-testid="nav-planos" className="flex items-center gap-3 px-4 py-2.5 rounded-xl brand-active-nav font-semibold">
+            <CreditCard size={18} /> <span className="text-xs font-medium">Planos & Subscrição</span>
+          </Link>
+          <p className="px-4 flex items-start gap-2 text-[11px] leading-relaxed text-zinc-500">
+            <Lock size={12} className="mt-0.5 shrink-0" />
+            As ferramentas do Domus abrem quando o Start (15,90 €, pagamento único) estiver ativo.
+          </p>
+        </nav>
+      ) : (
       <nav className="flex-1 p-4 space-y-1 overflow-y-auto">
         {navItems
           .filter(it => canSee(user, it.mod))
@@ -266,6 +278,7 @@ export default function Sidebar({ open = false }) {
           );
         })}
       </nav>
+      )}
 
       <div className="p-4" style={{ borderTop: '1px solid rgba(var(--brand-primary-rgb), 0.12)' }}>
         <div className="flex items-center justify-between gap-3">

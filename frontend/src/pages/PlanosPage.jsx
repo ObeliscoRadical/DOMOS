@@ -280,7 +280,7 @@ export default function PlanosPage() {
                   )}
                   <ul className="space-y-3.5">
                     {modules.map((m) => (
-                      <ModuleRow key={m.key} module={m} locked={false} />
+                      <ModuleRow key={m.key} module={m} locked={!activated} />
                     ))}
                   </ul>
                   {id === 'pro' && (
