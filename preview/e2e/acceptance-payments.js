@@ -87,7 +87,9 @@ const sidOf = (url) => (url.match(/checkout\/([^/?#]+)/) || [])[1];
   await page.reload(); await page.waitForSelector('[data-testid=planos-page]');
   ok('5-incerto', 'recarregar a página também não cria cobrança', (await sessions(CID)).length === before);
   await P('/stripe-fail', '?retrieve=false');
-  const s5 = await clickToCheckout('recheck-start');
+  await page.click('[data-testid=recheck-start]'); await page.waitForSelector('[data-testid=resume-start]', { timeout: 15000 });
+  ok('5-incerto', '«Verificar de novo» só confirma o estado (não abre cobrança): continua 1 sessão', (await sessions(CID)).length === before);
+  const s5 = await clickToCheckout('resume-start');
   ok('5-incerto', 'Stripe de volta: «Verificar de novo» fecha a antiga e abre uma só nova', s5 !== s4 && (await sessions(CID)).find((s) => s.id === s4).status === 'expired' && (await sessions(CID)).length === before + 1);
 
   // ── 6. Pagamento e pagamento tardio de uma sessão antiga ─────────────────

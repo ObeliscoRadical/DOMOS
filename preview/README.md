@@ -41,3 +41,6 @@ BASE=http://127.0.0.1:8001 node acceptance-failures.js              # 20: falhas
 - `POST /__preview__/restart-state` — simula reinício do processo · `POST /__preview__/company/<id>/age-attempt` — faz passar o `expires_at` enviado ao Stripe.
 - `POST /__preview__/stripe-fail?list=true` — a procura de sessões do Stripe falso falha.
 - `GET /__preview__/checkouts` — sessões criadas (plano, valor, empresa, estado) para provar quantas foram abertas.
+
+### Endpoints de falha (prova positiva)
+`/__preview__/stripe-fail?retrieve=&expire=&create=&list=&list_empty=&replay=`, `checkout/{sid}/set-status?status=expired|…`, `company/{id}/age-attempt` (envelhece 48 h **sem** prova: não liberta nada). `acceptance-failures.js` cobre A–I (resposta perdida, nunca chegou, 5xx, rejeição, reinício, pago sem retorno, extras, atraso+falha de consulta, listagem vazia).

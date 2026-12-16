@@ -81,3 +81,26 @@ Itens `needs_review` não são reembolsados automaticamente: exigem decisão hum
 - `backend/tests/test_domus_plans_local.py`: 6 testes de duplicação + 10 de criação indeterminada (resposta perdida, pedido que nunca chegou, 5xx repetido, conflito de idempotência, janela de idempotência expirada, retorno não gravado, reinício, rejeição definitiva, cancelar sem `session_id`, pagamento por `attempt_id`, extras); todos falham no código anterior. Provedor falso com idempotência real (chave+parâmetros).
 - `preview/e2e/acceptance-failures.js` (20 verificações no navegador, Stripe falso: `lost_response`, `fail_before`, `server_error`, `reject`, reinício, pagamento sem retorno, extras).
 - `preview/e2e/acceptance-payments.js` (32 verificações no navegador) e regressão `acceptance-plans.js` (78), `functional.js` (83), `coverage.js` (83), `regression-dashboard.js`.
+
+---
+
+## Princípio da prova positiva (versão atual)
+
+**Só se abre uma nova compra do mesmo grupo (`start` ou `extra`) quando há prova positiva de que a anterior não foi nem será paga.** O tempo decorrido, uma consulta que falha, uma listagem vazia/incompleta, um timeout, um conflito de idempotência ou um pagamento pendente **nunca** libertam a reserva.
+
+Prova positiva (únicas formas de libertar):
+1. A sessão no Stripe está `expired`/fechada por nós e a consulta confirma-o.
+2. Rejeição definitiva da criação (4xx de pedido inválido/autenticação/permissão/limite no primeiro envio; num *replay* só `InvalidRequest` 400/404/422).
+3. A tentativa nunca foi persistida (nada foi enviado ao Stripe).
+4. Webhook assinado `checkout.session.expired`.
+5. Resolução manual do Super Admin, com nota obrigatória (≥ 10 caracteres) e auditoria (`POST /api/superadmin/checkout-attempts/{attempt_id}/resolve`, `not_paid_confirmed` ou `adopt_session`).
+
+Mudanças face a `06cb822`:
+- Os parâmetros do Stripe já **não** levam `expires_at`; o TTL local (1800–72000 s) é só um *gatilho* para consultar o Stripe, nunca uma prova.
+- `reconcile` já não liberta por prazo: sem resposta fiável fica `creating` + `unresolved`.
+- `mark()` nunca faz regredir `paid_pending` para «incerto» e o `session_id` conhecido nunca é apagado; cada consulta regista `last_check` e `checks` (auditoria em `checkout_audit`).
+- Nova via **«Verificar de novo»** (`POST /api/billing/verify-checkout`, só admin): reconcilia sem abrir cobrança; devolve `{results, pending, can_buy}`. Depois o utilizador usa «Retomar pagamento» ou «Comprar» (se libertado).
+- O erro de uma nova tentativa não apaga o conhecimento da anterior (caso «confirmação tardia + consulta falha após o prazo» → continua `payment_being_confirmed`, 409).
+- Super Admin: `GET /api/superadmin/checkout-attempts?company_id=` lista reservas abertas e auditoria.
+
+Limite: se o fornecedor nunca puder ser consultado, a compra fica bloqueada até haver prova ou resolução manual auditada (preferível a cobrar duas vezes). Verificado apenas com o fornecedor falso; o comportamento do Stripe real não foi verificado.
