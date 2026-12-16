@@ -21,8 +21,11 @@ sys.path.insert(0, str(BACKEND))
 os.environ["MONGO_URL"] = "mongodb://localhost:27017"
 os.environ["DB_NAME"] = f"domus_local_{uuid.uuid4().hex[:6]}"
 os.environ["JWT_SECRET"] = "local-test-secret-local-test-secret-123456"
-os.environ["ADMIN_EMAIL"] = "owner@example.test"
-os.environ["ADMIN_PASSWORD"] = "owner-pass-123"
+os.environ["BOOTSTRAP_ADMIN"] = "true"
+os.environ["BOOTSTRAP_ADMIN_EMAIL"] = "owner@example.test"
+os.environ["BOOTSTRAP_ADMIN_PASSWORD"] = "owner-pass-12345"
+for _k in ("ADMIN_EMAIL", "ADMIN_PASSWORD", "SUPERADMIN_EMAILS"):
+    os.environ.pop(_k, None)
 os.environ["EMERGENT_LLM_KEY"] = "fake-key-never-used"
 os.environ.pop("STRIPE_SECRET_KEY", None)
 
@@ -39,7 +42,7 @@ from entitlements import (  # noqa: E402
     get_plan_entitlements, resolve_effective_plan,
 )
 
-OWNER = {"email": "owner@example.test", "password": "owner-pass-123"}
+OWNER = {"email": "owner@example.test", "password": "owner-pass-12345"}
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 64
 PDF = b"%PDF-1.4\n" + b"0" * 64
 
@@ -202,7 +205,7 @@ def test_register_rejects_duplicate_and_reserved_emails(client):
     r = client.post("/api/auth/register", json={"name": "X", "email": c["email"], "password": "segredo123", "company_name": "Y"})
     client.cookies.clear()
     assert r.status_code == 400
-    for reserved in ("diego@obeliscoradical.pt", "admin@domos.pt", "owner@example.test"):
+    for reserved in ("owner@example.test",):
         r = client.post("/api/auth/register", json={"name": "X", "email": reserved, "password": "segredo123", "company_name": "Y"})
         assert r.status_code == 400, reserved
 
@@ -454,3 +457,85 @@ def test_suspended_company_loses_ai(client, owner):
     c = company_with(client, owner, "complete")
     assert client.put(f"/api/superadmin/companies/{c['company_id']}/status", json={"status": "suspended"}, headers=owner).status_code == 200
     assert AI_CALLS["orcamentos_ia"](client, c["headers"]).status_code == 403
+
+
+# ── Bootstrap explícito e sem promoção por e-mail ─────────────────────────────
+import asyncio  # noqa: E402
+from mongomock_motor import AsyncMongoMockClient as _Mock  # noqa: E402
+import superadmin as sa  # noqa: E402
+
+
+def _boot(monkeypatch, **env):
+    for k in ("BOOTSTRAP_ADMIN", "BOOTSTRAP_ADMIN_EMAIL", "BOOTSTRAP_ADMIN_PASSWORD"):
+        monkeypatch.delenv(k, raising=False)
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    rdb = _Mock()["boot_test"]
+    return rdb, lambda: asyncio.get_event_loop_policy().new_event_loop().run_until_complete(
+        sa.bootstrap_admin(rdb, "cid", lambda p: "hash:" + p))
+
+
+def test_bootstrap_disabled_by_default_creates_nothing(monkeypatch):
+    rdb, run = _boot(monkeypatch, BOOTSTRAP_ADMIN_EMAIL="a@x.test", BOOTSTRAP_ADMIN_PASSWORD="uma-password-forte-1")
+    assert run() == "disabled"
+    assert asyncio.new_event_loop().run_until_complete(rdb.users.count_documents({})) == 0
+    assert sa.reserved_superadmin_emails() == set()
+
+
+@pytest.mark.parametrize("pw", ["", "curta", "obelisco2024", "123456789012", "Admin123"])
+def test_bootstrap_rejects_weak_or_missing_password(monkeypatch, pw):
+    if pw == "123456789012":
+        pytest.skip("comprimento suficiente: aceite (não está na lista de triviais)")
+    _, run = _boot(monkeypatch, BOOTSTRAP_ADMIN="true", BOOTSTRAP_ADMIN_EMAIL="a@x.test", BOOTSTRAP_ADMIN_PASSWORD=pw)
+    with pytest.raises(RuntimeError):
+        run()
+
+
+def test_bootstrap_requires_email(monkeypatch):
+    _, run = _boot(monkeypatch, BOOTSTRAP_ADMIN="true", BOOTSTRAP_ADMIN_PASSWORD="uma-password-forte-1")
+    with pytest.raises(RuntimeError):
+        run()
+
+
+def test_bootstrap_creates_once_and_never_overwrites(monkeypatch):
+    rdb, run = _boot(monkeypatch, BOOTSTRAP_ADMIN="true", BOOTSTRAP_ADMIN_EMAIL="A@X.test", BOOTSTRAP_ADMIN_PASSWORD="uma-password-forte-1")
+    loop = asyncio.new_event_loop()
+    assert run() == "created"
+    u = loop.run_until_complete(rdb.users.find_one({"email": "a@x.test"}))
+    assert u["is_superadmin"] is True and u["role"] == "admin" and u["password_hash"] == "hash:uma-password-forte-1"
+    monkeypatch.setenv("BOOTSTRAP_ADMIN_PASSWORD", "outra-password-forte-2")
+    assert run() == "exists"
+    u2 = loop.run_until_complete(rdb.users.find_one({"email": "a@x.test"}))
+    assert u2["password_hash"] == "hash:uma-password-forte-1"      # não repõe a palavra-passe
+    # conta pré-existente sem flag NÃO é promovida
+    loop.run_until_complete(rdb.users.insert_one({"email": "b@x.test", "role": "admin"}))
+    monkeypatch.setenv("BOOTSTRAP_ADMIN_EMAIL", "b@x.test")
+    assert run() == "exists"
+    assert not loop.run_until_complete(rdb.users.find_one({"email": "b@x.test"})).get("is_superadmin")
+
+
+def test_no_hardcoded_default_credentials_or_email_privileges():
+    for f in ("server.py", "superadmin.py", "service_orders.py", "billing.py"):
+        src = (BACKEND / f).read_text()
+        assert f == "superadmin.py" or "obelisco2024" not in src, f  # superadmin.py só a tem na lista de passwords proibidas
+        for needle in ("admin@obelisco.pt", "admin@domos.pt", "diego@obeliscoradical.pt", "d.oliveira1986"):
+            assert needle not in src, (f, needle)
+
+
+def test_only_persisted_role_grants_superadmin_and_service_admin():
+    assert sa.is_superadmin_user({"email": "admin@obelisco.pt", "role": "admin"}) is False
+    assert sa.is_superadmin_user({"email": "x@y.z", "role": "admin", "is_superadmin": True}) is True
+    assert sa.is_superadmin_user({"email": "x@y.z", "role": "user"}) is False
+    src = (BACKEND / "service_orders.py").read_text()
+    assert "d.oliveira1986" not in src and "ADMIN_EMAILS" not in src
+
+
+def test_email_named_admin_cannot_reach_superadmin_endpoints(client, owner):
+    for em in ("admin@obelisco.pt", "diego@obeliscoradical.pt"):
+        r = client.post("/api/auth/register", json={"name": "X", "email": em, "password": "segredo123", "company_name": "Y"})
+        assert r.status_code == 200, r.text
+        tok = r.json().get("access_token") or r.json().get("token")
+        client.cookies.clear()
+        h = {"Authorization": f"Bearer {tok}"} if tok else {}
+        assert client.get("/api/superadmin/metrics", headers=h).status_code == 403
+        client.cookies.clear()

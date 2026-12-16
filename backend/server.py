@@ -5271,27 +5271,9 @@ async def remove_favorite(fav_id: str, user=Depends(get_current_user)):
     return {"message": "Removido"}
 
 async def seed_admin():
-    admin_email = os.environ.get("ADMIN_EMAIL", "admin@obelisco.pt")
-    admin_password = os.environ.get("ADMIN_PASSWORD", "obelisco2024")
-    existing = await raw_db.users.find_one({"email": admin_email})
-    if not existing:
-        await db.users.insert_one({
-            "email": admin_email,
-            "password_hash": hash_password(admin_password),
-            "name": "Admin",
-            "role": "admin",
-            "is_superadmin": True,
-            "company_id": get_default_company_id() or "",
-            "company_access_ids": [get_default_company_id()] if get_default_company_id() else [],
-            "created_at": datetime.now(timezone.utc).isoformat()
-        })
-        logger.info(f"Admin criado: {admin_email}")
-    elif not verify_password(admin_password, existing["password_hash"]):
-        await db.users.update_one(
-            {"email": admin_email},
-            {"$set": {"password_hash": hash_password(admin_password)}}
-        )
-        logger.info("Password do admin atualizada")
+    from superadmin import bootstrap_admin
+    result = await bootstrap_admin(raw_db, get_default_company_id() or "", hash_password)
+    logger.info("Bootstrap do Super Admin: %s", result)
     await db.users.create_index("email", unique=True)
 
 @app.on_event("startup")
@@ -5299,10 +5281,6 @@ async def startup():
     default_company = await ensure_default_company(raw_db, DEFAULT_SYSTEM_SETTINGS.get("company_info") or {})
     set_default_company_id(default_company.get("id"))
     await seed_admin()
-    from superadmin import bootstrap_superadmins
-    promoted = await bootstrap_superadmins(raw_db)
-    if promoted:
-        logger.info("Super Admin persistido em %s conta(s) reservada(s) já existente(s)", promoted)
     await seed_professional_data()
     settings = await raw_db.system_settings.find_one({}, {"_id": 0}) or DEFAULT_SYSTEM_SETTINGS
     company_doc = await sync_company_profile(raw_db, default_company.get("id"), (settings or {}).get("company_info") or DEFAULT_SYSTEM_SETTINGS.get("company_info"))

@@ -16,18 +16,18 @@ logger = logging.getLogger(__name__)
 
 superadmin_router = APIRouter(prefix="/api/superadmin", tags=["superadmin"])
 
-# E-mails reservados: nunca podem ser usados no cadastro self-service e só são promovidos a
-# Super Admin por migração de arranque, sobre contas JÁ existentes (ver ``bootstrap_superadmins``).
-_LEGACY_SUPERADMIN_EMAILS = ("admin@domos.pt", "admin@obelisco.pt", "diego@obeliscoradical.pt")
+# Bootstrap explícito do primeiro Super Admin: só com BOOTSTRAP_ADMIN=true e credenciais fornecidas
+# por variáveis de ambiente (sem valores por omissão). Nunca há promoção por endereço de e-mail.
+_WEAK_PASSWORDS = {"obelisco2024", "password", "123456", "12345678", "admin", "admin123", "changeme", "obelisco"}
+MIN_BOOTSTRAP_PASSWORD_LEN = 12
 
 
 def reserved_superadmin_emails() -> set:
-    emails = {e.lower().strip() for e in _LEGACY_SUPERADMIN_EMAILS}
-    emails.add(os.environ.get("ADMIN_EMAIL", "").lower().strip())
-    for e in os.environ.get("SUPERADMIN_EMAILS", "").split(","):
-        emails.add(e.lower().strip())
-    emails.discard("")
-    return emails
+    """E-mail do bootstrap (se ativo): bloqueado no cadastro público para ninguém o ocupar antes."""
+    if os.environ.get("BOOTSTRAP_ADMIN", "").strip().lower() != "true":
+        return set()
+    e = os.environ.get("BOOTSTRAP_ADMIN_EMAIL", "").lower().strip()
+    return {e} if e else set()
 
 
 def is_superadmin_user(user: Dict[str, Any]) -> bool:
@@ -43,19 +43,34 @@ def is_superadmin_user(user: Dict[str, Any]) -> bool:
     return user.get("role") in ("superadmin", "master", "founder")
 
 
-async def bootstrap_superadmins(raw_db) -> int:
+async def bootstrap_admin(raw_db, default_company_id: str = "", hash_password=None) -> str:
     """
-    Persiste ``is_superadmin`` em contas administradoras JÁ existentes com e-mail reservado
-    (necessário para quem já era Super Admin pela regra antiga). Não cria contas.
+    Cria (uma única vez) o Super Admin inicial, apenas se BOOTSTRAP_ADMIN=true.
+    Exige BOOTSTRAP_ADMIN_EMAIL e BOOTSTRAP_ADMIN_PASSWORD (>=12 caracteres, não trivial).
+    Nunca altera a palavra-passe nem os privilégios de uma conta já existente.
+    Devolve: "disabled" | "created" | "exists". Configuração inválida -> RuntimeError (arranque falha).
     """
-    count = 0
-    for email in reserved_superadmin_emails():
-        res = await raw_db.users.update_one(
-            {"email": email, "role": "admin", "is_superadmin": {"$ne": True}},
-            {"$set": {"is_superadmin": True}},
-        )
-        count += res.modified_count
-    return count
+    if os.environ.get("BOOTSTRAP_ADMIN", "").strip().lower() != "true":
+        return "disabled"
+    email = os.environ.get("BOOTSTRAP_ADMIN_EMAIL", "").lower().strip()
+    password = os.environ.get("BOOTSTRAP_ADMIN_PASSWORD", "")
+    if "@" not in email:
+        raise RuntimeError("BOOTSTRAP_ADMIN=true exige BOOTSTRAP_ADMIN_EMAIL válido")
+    if len(password) < MIN_BOOTSTRAP_PASSWORD_LEN or password.lower() in _WEAK_PASSWORDS:
+        raise RuntimeError(f"BOOTSTRAP_ADMIN_PASSWORD fraca: mínimo {MIN_BOOTSTRAP_PASSWORD_LEN} caracteres e não trivial")
+    if await raw_db.users.find_one({"email": email}, {"_id": 1}):
+        return "exists"
+    await raw_db.users.insert_one({
+        "email": email,
+        "password_hash": hash_password(password),
+        "name": "Super Admin",
+        "role": "admin",
+        "is_superadmin": True,
+        "company_id": default_company_id or "",
+        "company_access_ids": [default_company_id] if default_company_id else [],
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    })
+    return "created"
 
 
 class PlanOverrideInput(BaseModel):

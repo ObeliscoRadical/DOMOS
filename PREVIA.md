@@ -1,23 +1,45 @@
-# Prévia de teste — passo a passo (não é produção)
+# Prévia de teste na Render — passo a passo (não é produção)
 
-Branch: `claude/vibrant-davinci-dt8hof`. Nada disto toca na `main` nem no ambiente publicado.
+Branch: `claude/vibrant-davinci-dt8hof`. Nada disto toca na `main`, no ambiente publicado, no Stripe ou em
+dados reais. Configuração exata: [`render.yaml`](render.yaml) (Blueprint com 2 serviços gratuitos).
 
-## 1. Criar o ambiente (Railway, projeto NOVO ou ambiente separado)
-1. MongoDB novo (plugin) — nunca a base de produção.
-2. Backend: repositório `ObeliscoRadical/DOMOS`, branch acima, Root Directory `backend`. Variáveis: ver `backend/.env.preview.example`.
-3. Frontend: mesma branch, Root Directory `frontend`, variável de build `REACT_APP_BACKEND_URL` = URL do backend (sem `/api`). Voltar a fazer deploy depois de a definir.
-4. Acrescentar o URL do frontend a `FRONTEND_URL` e `CORS_ORIGINS` do backend.
-5. Verificar `GET <backend>/api/health` → `{"status":"ok"}`.
+| Serviço | Tipo | Nome (distinto de produção) |
+|---|---|---|
+| API | Web Service Docker (`backend/`), plano free | `domus-previa-api` |
+| Front-end | Static Site (`frontend/`) | `domus-previa-web` |
+| Base de dados | MongoDB Atlas M0 novo (a Render não tem Mongo gerido) | `domus_previa` |
 
-## 2. Verificação rápida (só dados fictícios)
-1. Entrar com `ADMIN_EMAIL` → vai para `/superadmin` (Super Admin persistido).
-2. Registar uma conta fictícia → fica em `/planos` com o banner «Conta criada».
-3. No Super Admin → Empresas → «Ativar plano»: Start; confirmar Dashboard carrega e botões de IA com cadeado.
-4. Ativar Pro (4 módulos) e depois Complete (8); confirmar na página de planos e nos botões.
-5. Expiração: ativar com `days: 1` e confirmar no dia seguinte, ou seguir os testes locais (`backend/tests/test_domus_plans_local.py`).
+## Pré-requisitos (feitos por quem tem acesso)
+1. **Workspace Render só de teste** (separado do de produção). Nunca partilhar o workspace de produção.
+2. **Cluster MongoDB Atlas M0 novo**, com utilizador próprio e acesso de rede restrito à prévia. Nunca copiar dados ou credenciais de produção.
+3. Repositório GitHub ligado à Render apenas com acesso a `ObeliscoRadical/DOMOS` (nada mais).
 
-## 3. Antes de dar o link a um cliente
-- Palavra-passe do Super Admin forte e `JWT_SECRET` próprio.
-- Sem chaves Stripe; sem dados reais de clientes.
-- Acesso protegido (por exemplo, URL não listado + aprovação do Diego).
-- Produção/`main`: só depois de aprovação explícita.
+## Passos
+1. Render → *New* → *Blueprint* → repositório `ObeliscoRadical/DOMOS`, branch `claude/vibrant-davinci-dt8hof`. A Render lê `render.yaml` e pede os valores `sync: false`.
+2. Preencher no painel (os segredos nunca vão para o chat nem para o repositório):
+   - API: `MONGO_URL` (Atlas de teste), `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD` (≥ 12 caracteres, não trivial), `FRONTEND_URL` e `CORS_ORIGINS` (URL do `domus-previa-web`).
+   - Front-end: `REACT_APP_BACKEND_URL` = URL do `domus-previa-api` (sem `/api`).
+   - Como os URLs só são conhecidos depois de criados, aplicar primeiro, depois preencher os URLs cruzados e fazer *Manual Deploy* dos dois.
+3. Verificar `GET <api>/api/health` → `{"status":"ok"}`. O plano free adormece após inatividade: o primeiro pedido demora ~1 min.
+4. `autoDeployTrigger` está `off`: nenhum push faz deploy; só deploy manual.
+
+## Verificação rápida (só dados fictícios)
+1. Entrar com `BOOTSTRAP_ADMIN_EMAIL` → vai para `/superadmin`.
+2. Registar uma conta fictícia → fica em `/planos`; o Dashboard carrega (sem ecrã em branco).
+3. Super Admin → Empresas → «Ativar plano»: Start (IA com cadeado), Pro (4 módulos), Complete (8). Expiração: `days: 1`.
+4. Sem `EMERGENT_LLM_KEY` a IA não corre nem gasta nada.
+
+## Segurança do arranque
+- Não existe palavra-passe nem e-mail de admin por omissão. Sem `BOOTSTRAP_ADMIN=true` nenhum admin é criado.
+- O bootstrap cria o Super Admin uma única vez e nunca altera a palavra-passe nem promove contas existentes.
+- Super Admin e admin de ordens de serviço dependem só do papel persistido (`is_superadmin` / `role`), nunca do e-mail.
+- **Produção (quando houver aprovação):** contas que eram Super Admin só pela regra antiga de e-mail precisam de `is_superadmin: true` gravado manualmente na base de dados, por quem a gere. Nada disto é feito automaticamente.
+
+## Notas
+- O build do front-end usa `npm ci --legacy-peer-deps` (conflito de peers pré-existente do eslint). `@emergentbase/visual-edits` é agora dependência **opcional** (só serve ao editor visual em desenvolvimento); se o registo estiver inacessível, o build segue sem ela.
+- Cookies são `SameSite=None; Secure`; o front-end usa também Bearer, por isso funciona entre dois subdomínios `onrender.com`.
+- O CORS do código inclui ainda `https://app-domos.up.railway.app` (pré-existente); não dá acesso a dados, mas pode ser removido na `main`.
+
+## Antes de dar o link a um cliente
+- Palavra-passe do Super Admin forte, Atlas só de teste, sem Stripe, sem dados reais, acesso restrito.
+- Produção/`main`: só depois de aprovação explícita do Diego.

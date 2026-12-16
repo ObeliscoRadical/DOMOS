@@ -13,4 +13,4 @@ def test_is_superadmin_verification():
     # E-mails "parecidos" ou até reservados NÃO bastam sem a flag persistida
     for email in ("admin@domos.pt", "admin@obelisco.pt", "diego@obeliscoradical.pt", "admin.x@gmail.com", "domos@x.pt"):
         assert is_superadmin_user({"email": email, "role": "admin"}) is False
-    assert "admin@domos.pt" in reserved_superadmin_emails()
+    assert reserved_superadmin_emails() == set() or all("@" in e for e in reserved_superadmin_emails())

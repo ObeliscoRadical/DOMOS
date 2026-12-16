@@ -320,17 +320,9 @@ def create_service_orders_router(db, get_current_user):
     """
     router = APIRouter(prefix="/api/service-orders", tags=["service-orders"])
 
-    # Admin emails (same list used by the main app)
-    ADMIN_EMAILS = [
-        os.environ.get("ADMIN_EMAIL", "admin@obelisco.pt"),
-        "admin@obelisco.pt",
-        "d.oliveira1986@gmail.com",
-    ]
-
     def _is_admin(user: dict) -> bool:
-        if user.get("role") == "admin":
-            return True
-        return user.get("email") in ADMIN_EMAILS
+        # Só o papel persistido conta; nunca o endereço de e-mail.
+        return user.get("role") == "admin"
 
     def _now():
         return datetime.now(timezone.utc).isoformat()

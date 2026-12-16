@@ -26,3 +26,6 @@ Depois de definir `REACT_APP_BACKEND_URL`, faça um novo deploy do frontend porq
 
 ## Saúde
 Backend: `/api/health`
+
+> **Atualização (branch de planos):** `ADMIN_EMAIL`/`ADMIN_PASSWORD` já não criam nem repõem o admin. Usar
+> `BOOTSTRAP_ADMIN=true`, `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD` (ver `PREVIA.md`).

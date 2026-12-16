@@ -1,0 +1,63 @@
+# Blueprint da PRÉVIA DE TESTE do Domus na Render — NÃO é produção.
+# Cria 2 serviços gratuitos, isolados e com nomes próprios (domus-previa-*):
+#   - domus-previa-api  : FastAPI (Docker, pasta backend/)
+#   - domus-previa-web  : site estático React (pasta frontend/)
+# Base de dados: a Render não tem MongoDB gerido. Usar um cluster MongoDB Atlas M0 (grátis) NOVO,
+# só para a prévia (ver PREVIA.md). Nada aqui referencia produção, Stripe ou chaves reais.
+# Os valores marcados `sync: false` são pedidos no painel da Render ao aplicar o Blueprint:
+# nunca são guardados neste ficheiro.
+services:
+  - type: web
+    name: domus-previa-api
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: claude/vibrant-davinci-dt8hof
+    autoDeployTrigger: "off"          # só faz deploy manual; nenhum push dispara deploy
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /api/health
+    envVars:
+      - key: DB_NAME
+        value: domus_previa
+      - key: MONGO_URL
+        sync: false                    # ligação do cluster Atlas de TESTE (nunca a de produção)
+      - key: JWT_SECRET
+        generateValue: true            # gerado pela Render, distinto de qualquer outro ambiente
+      - key: FRONTEND_URL
+        sync: false                    # URL do domus-previa-web (https://..., sem barra final)
+      - key: CORS_ORIGINS
+        sync: false                    # igual a FRONTEND_URL
+      # Super Admin inicial, criado UMA vez e só se BOOTSTRAP_ADMIN=true (sem valores por omissão):
+      - key: BOOTSTRAP_ADMIN
+        value: "true"
+      - key: BOOTSTRAP_ADMIN_EMAIL
+        sync: false
+      - key: BOOTSTRAP_ADMIN_PASSWORD
+        sync: false                    # >= 12 caracteres, não trivial (o arranque falha se for fraca)
+      # IA: deixar vazio na prévia. Sem chave, os módulos de IA falham sem gastar nada.
+      # NÃO definir STRIPE_*: a ativação de planos é administrativa.
+
+  - type: web
+    name: domus-previa-web
+    runtime: static
+    branch: claude/vibrant-davinci-dt8hof
+    autoDeployTrigger: "off"
+    rootDir: frontend
+    buildCommand: npm ci --legacy-peer-deps --no-audit --no-fund && npm run build
+    staticPublishPath: build
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: CI
+        value: "false"
+      - key: REACT_APP_BACKEND_URL
+        sync: false                    # URL do domus-previa-api (https://..., sem /api e sem barra final)
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    headers:
+      - path: /*
+        name: X-Robots-Tag
+        value: noindex, nofollow
