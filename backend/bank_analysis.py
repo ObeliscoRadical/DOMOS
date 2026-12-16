@@ -1405,12 +1405,13 @@ async def _auto_feed_calendar(db, analysis_id, analysis_doc, months_ahead=6):
         return {"created": 0, "skipped": 0, "total_recurring": 0, "error": str(e)}
 
 
-async def _finalize_analysis(db, analysis_id, transactions, filename, user_name):
+async def _finalize_analysis(db, analysis_id, transactions, filename, user_name, use_ai=False):
     """Run AI categorization and compute all analytics, then update the DB record.
     Also auto-syncs to expenses and feeds the recurring calendar."""
     try:
-        # AI categorization for unknowns
-        transactions = await _ai_categorize_batch(transactions)
+        # AI categorization for unknowns — só com «Análise Bancária com IA» autorizado
+        if use_ai:
+            transactions = await _ai_categorize_batch(transactions)
 
         # Detect recurring payments
         recurring = _detect_recurring(transactions)
@@ -1490,7 +1491,7 @@ async def _finalize_analysis(db, analysis_id, transactions, filename, user_name)
         )
 
 
-async def _process_pdf_background(db, analysis_id, content, filename, user_name):
+async def _process_pdf_background(db, analysis_id, content, filename, user_name, use_ai=True):
     """Background task: parse PDF with AI, then finalize."""
     try:
         transactions = await _parse_pdf(content, filename)
@@ -1502,13 +1503,16 @@ async def _process_pdf_background(db, analysis_id, content, filename, user_name)
             return
         user_overrides = await _get_user_overrides(db)
         transactions = _build_analysis_data(transactions, filename, user_name, user_overrides)
-        await _finalize_analysis(db, analysis_id, transactions, filename, user_name)
+        await _finalize_analysis(db, analysis_id, transactions, filename, user_name, use_ai=use_ai)
     except Exception as e:
         logger.error(f"PDF background processing failed for {analysis_id}: {e}")
         await db.bank_analyses.update_one(
             {"id": analysis_id},
             {"$set": {"status": "failed", "error": str(e)}}
         )
+
+
+from ai_gate import has_ai_module, require_ai_module
 
 
 def create_bank_analysis_router(db, get_current_user):
@@ -1530,9 +1534,13 @@ def create_bank_analysis_router(db, get_current_user):
 
         analysis_id = str(uuid.uuid4())
         user_name = user.get("name", "")
+        # IA só com o módulo autorizado no servidor; sem ele, categorização por regras (manual).
+        use_ai = await has_ai_module(db.raw, user.get("company_id"), "analise_bancaria_ia")
 
         # PDF: async background processing (Gemini takes 2-4 min)
         if ext == ".pdf":
+            # A leitura de PDF é feita por IA: exige o módulo (falha fechada, sem gravar nada)
+            await require_ai_module(user, "analise_bancaria_ia", db.raw)
             pending = {
                 "id": analysis_id,
                 "filename": filename,
@@ -1542,7 +1550,7 @@ def create_bank_analysis_router(db, get_current_user):
                 "created_by": user_name,
             }
             await db.bank_analyses.insert_one(pending)
-            asyncio.create_task(_process_pdf_background(db, analysis_id, content, filename, user_name))
+            asyncio.create_task(_process_pdf_background(db, analysis_id, content, filename, user_name, use_ai=True))
             pending.pop("_id", None)
             return pending
 
@@ -1569,8 +1577,9 @@ def create_bank_analysis_router(db, get_current_user):
 
         transactions = _build_analysis_data(transactions, filename, user_name, await _get_user_overrides(db))
 
-        # AI categorization for unknowns
-        transactions = await _ai_categorize_batch(transactions)
+        # AI categorization for unknowns — só com «Análise Bancária com IA» autorizado
+        if use_ai:
+            transactions = await _ai_categorize_batch(transactions)
 
         # Detect recurring payments
         recurring = _detect_recurring(transactions)

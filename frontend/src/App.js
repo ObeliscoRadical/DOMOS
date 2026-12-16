@@ -116,7 +116,7 @@ function ProtectedRoute({ children, module: moduleKey }) {
   if (isUserSuperAdmin(user)) return <Layout>{children}</Layout>;
 
   // Verificar se a empresa tem plano ativo contratado
-  const hasActivePlan = user.company_has_plan === true || user.company_subscription?.status === 'active' || user.company_subscription?.status === 'trialing' || Boolean(user.company_subscription?.plan);
+  const hasActivePlan = user.company_has_plan === true;
   if (!hasActivePlan) {
     return <Navigate to="/planos?required=true" replace />;
   }
@@ -156,9 +156,8 @@ function PlanosProtectedRoute({ children }) {
 
 function isUserSuperAdmin(user) {
   if (!user) return false;
-  if (user.is_superadmin || user.role === 'superadmin') return true;
-  const email = (user.email || '').toLowerCase();
-  return user.role === 'admin' && (email.includes('admin') || email.includes('obelisco') || email.includes('domos') || email.includes('diego'));
+  // Privilégio decidido pelo servidor (persistido); nunca deduzido do e-mail.
+  return user.is_superadmin === true || user.role === 'superadmin';
 }
 
 function SuperAdminProtectedRoute({ children }) {

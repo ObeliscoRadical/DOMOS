@@ -7,7 +7,6 @@ import { BrandLogo } from '@/components/branding/BrandLogo';
 import { useBranding } from '../contexts/BrandingContext';
 import { useEntitlements } from '../contexts/EntitlementsContext';
 import { useCountry } from '../contexts/CountryContext';
-import { LockedFeatureCard } from '../components/monetization/LockedFeatureCard';
 import {
   Wallet, ArrowDownCircle, ArrowUpCircle, AlertTriangle, TrendingUp, TrendingDown,
   FileText, ClipboardList, HardHat, Package, Truck, HandCoins, PiggyBank,
@@ -26,7 +25,7 @@ const monthName = (m) => ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Ju
 
 export default function DashboardPage() {
   const { branding } = useBranding();
-  const { isStart, isPro, isComplete, planBadge, canAccess } = useEntitlements();
+  const { isStart, isPro, isComplete } = useEntitlements();
   const { country, countryConfig, formatCurrency } = useCountry();
   const fmtEuro = (v) => formatCurrency(v, { maximumFractionDigits: 0 });
   const fmtEuroFull = (v) => formatCurrency(v);
@@ -91,7 +90,7 @@ export default function DashboardPage() {
                 {greeting} <Sparkles size={24} style={{ color: 'var(--brand-primary)' }} />
               </h1>
               <span className="text-[11px] font-black uppercase tracking-wider px-2.5 py-1 rounded-full bg-yellow-400/10 border border-yellow-400/30 text-yellow-400">
-                {isStart ? '⚡ Start (€9,90)' : isPro ? '★ Pro (€29,90)' : '👑 Complete'}
+                {isStart ? 'Domus Start' : isPro ? 'Domus Pro · IA' : 'Domus Complete · IA'}
               </span>
             </div>
             <p className="text-zinc-400 mt-1 text-sm">
@@ -102,7 +101,7 @@ export default function DashboardPage() {
             {!isComplete && (
               <Link to="/planos">
                 <Button className="rounded-full bg-yellow-400 hover:bg-yellow-500 text-zinc-950 font-bold text-xs shadow-md">
-                  <Sparkles size={14} className="mr-1.5" /> Fazer Upgrade
+                  <Sparkles size={14} className="mr-1.5" /> Ver planos e IA
                 </Button>
               </Link>
             )}
@@ -232,19 +231,8 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* Painel Fiscal & Radar de Tesouraria (Complete Tier) */}
-      {!canAccess('bank_analysis') ? (
-        <LockedFeatureCard
-          featureKey="bank_analysis"
-          title="Radar Fiscal & Inteligência Bancária"
-          description="Acompanhe IRC estimado, IVA trimestral, alertas da AT e conciliação bancária automática com IA."
-          benefits={[
-            "Estimativa automática de IRC e IVA",
-            "Radar de pressão de tesouraria a 30 dias",
-            "Importação de extratos bancários com IA",
-          ]}
-        />
-      ) : (
+      {/* Radar fiscal: construído com os dados do utilizador (extratos CSV/Excel/OFX); sem IA obrigatória */}
+      {(
         <>
           {taxAlerts && (taxAlerts.alerts?.length > 0 || taxAlerts.estimates?.total_tax_burden > 0) && (
             <div className="bg-zinc-900 border border-zinc-800 rounded-3xl p-5" data-testid="fiscal-panel">

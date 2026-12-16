@@ -6,6 +6,7 @@ import logging
 import os
 import uuid
 
+from ai_gate import require_ai_module
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
@@ -689,6 +690,7 @@ def create_cfo_virtual_router(db, get_current_user):
 
     @cfo_virtual_router.post("/analyze")
     async def analyze_financial_context(input: AnalysisInput, user=Depends(get_current_user)):
+        await require_ai_module(user, "cfo_ia")
         context = await _collect_context(db)
         if not context.get("context_validation", {}).get("can_generate_analysis"):
             raise HTTPException(status_code=400, detail="Carregue primeiro um extrato bancário para o CFO Virtual cruzar saldo real e movimentos recentes.")
@@ -711,6 +713,7 @@ def create_cfo_virtual_router(db, get_current_user):
 
     @cfo_virtual_router.post("/simulator")
     async def simulate_breathing_room(input: SimulatorInput, user=Depends(get_current_user)):
+        await require_ai_module(user, "cfo_ia")
         context = await _collect_context(db)
         if not context.get("context_validation", {}).get("can_generate_analysis"):
             raise HTTPException(status_code=400, detail="Carregue primeiro um extrato bancário para simular fôlego financeiro com base real.")

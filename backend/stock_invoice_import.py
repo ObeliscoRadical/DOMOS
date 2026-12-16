@@ -26,6 +26,7 @@ import re
 from difflib import SequenceMatcher
 
 from emergentintegrations.llm.chat import LlmChat, UserMessage, FileContentWithMimeType
+from ai_gate import require_ai_module
 
 logger = logging.getLogger(__name__)
 
@@ -181,6 +182,7 @@ def create_stock_import_router(db, get_current_user: Callable):
     @router.post("/extract")
     async def extract(file: UploadFile = File(...), user=Depends(get_current_user)):
         """1) Upload da fatura. 2) OCR. 3) Match com DB. 4) Devolve preview agrupado."""
+        await require_ai_module(user, "importacao_faturas_stock_ia")
         filename = file.filename or "invoice"
         ext = Path(filename).suffix.lower() or ".bin"
         if ext not in [".pdf", ".jpg", ".jpeg", ".png", ".webp"]:

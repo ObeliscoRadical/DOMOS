@@ -46,6 +46,9 @@ client = AsyncIOMotorClient(mongo_url)
 raw_db = client[os.environ['DB_NAME']]
 db = MultiTenantDatabase(raw_db)
 
+from ai_gate import init_ai_gate, require_ai_module
+init_ai_gate(raw_db)  # autorização de IA no servidor (ver ai_gate.py)
+
 # App
 app = FastAPI()
 
@@ -362,8 +365,9 @@ async def register_tenant(input: RegisterTenantInput, request: Request, response
     if len(password) < 6:
         raise HTTPException(status_code=400, detail="A password deve ter pelo menos 6 caracteres")
 
+    from superadmin import reserved_superadmin_emails
     existing_user = await raw_db.users.find_one({"email": email}, {"_id": 0})
-    if existing_user:
+    if existing_user or email in reserved_superadmin_emails():
         raise HTTPException(status_code=400, detail="Este email já está registado")
 
     company_id = str(uuid.uuid4())
@@ -383,8 +387,8 @@ async def register_tenant(input: RegisterTenantInput, request: Request, response
         "subscription": {
             "plan": None,
             "status": "pending_plan",
-            "interval": "month",
             "current_period_end": None,
+            "auto_renew": False,
         },
         "is_default": False,
         "created_at": datetime.now(timezone.utc).isoformat(),
@@ -2829,6 +2833,7 @@ async def save_custom_item(input: SaveCustomItemInput, user=Depends(get_current_
 
 @api_router.post("/price-lookup")
 async def price_lookup(input: PriceLookupRequest, user=Depends(get_current_user)):
+    await require_ai_module(user, "orcamentos_ia")
     llm_key = os.environ.get("EMERGENT_LLM_KEY")
     if not llm_key:
         raise HTTPException(status_code=500, detail="Chave LLM nao configurada")
@@ -5275,6 +5280,7 @@ async def seed_admin():
             "password_hash": hash_password(admin_password),
             "name": "Admin",
             "role": "admin",
+            "is_superadmin": True,
             "company_id": get_default_company_id() or "",
             "company_access_ids": [get_default_company_id()] if get_default_company_id() else [],
             "created_at": datetime.now(timezone.utc).isoformat()
@@ -5293,6 +5299,10 @@ async def startup():
     default_company = await ensure_default_company(raw_db, DEFAULT_SYSTEM_SETTINGS.get("company_info") or {})
     set_default_company_id(default_company.get("id"))
     await seed_admin()
+    from superadmin import bootstrap_superadmins
+    promoted = await bootstrap_superadmins(raw_db)
+    if promoted:
+        logger.info("Super Admin persistido em %s conta(s) reservada(s) já existente(s)", promoted)
     await seed_professional_data()
     settings = await raw_db.system_settings.find_one({}, {"_id": 0}) or DEFAULT_SYSTEM_SETTINGS
     company_doc = await sync_company_profile(raw_db, default_company.get("id"), (settings or {}).get("company_info") or DEFAULT_SYSTEM_SETTINGS.get("company_info"))

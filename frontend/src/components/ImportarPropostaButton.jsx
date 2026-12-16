@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { Badge } from '@/components/ui/badge';
 import { FileUp, Wand2, Trash2, Plus, Loader2, ArrowRight } from 'lucide-react';
 import { toast } from 'sonner';
+import { useEntitlements } from '../contexts/EntitlementsContext';
 
 const fmt = (v) => new Intl.NumberFormat('pt-PT', { style: 'currency', currency: 'EUR' }).format(v || 0);
 const num = (v) => (v === '' || v === null || v === undefined ? '' : Number(v));
@@ -17,6 +18,7 @@ const num = (v) => (v === '' || v === null || v === undefined ? '' : Number(v));
  * Fluxo: upload PDF -> IA extrai -> ecrã editável -> confirma -> cria orçamento + propostas.
  */
 export default function ImportarPropostaButton({ onImported }) {
+  const { canAccess, requireFeature } = useEntitlements();
   const nav = useNavigate();
   const [open, setOpen] = useState(false);
   const [phase, setPhase] = useState('upload');   // upload | extracting | review | saving
@@ -157,10 +159,10 @@ export default function ImportarPropostaButton({ onImported }) {
     <>
       <Button
         data-testid="import-proposal-btn"
-        onClick={() => setOpen(true)}
+        onClick={() => { if (requireFeature('importacao_propostas_ia')) setOpen(true); }}
         className="bg-yellow-400 text-zinc-950 hover:bg-yellow-300 rounded-full font-semibold"
       >
-        <Wand2 size={16} className="mr-2" /> Importar Proposta (IA)
+        <Wand2 size={16} className="mr-2" /> {canAccess('importacao_propostas_ia') ? 'Importar Proposta (IA)' : '🔒 Importar Proposta (IA)'}
       </Button>
 
       <Dialog open={open} onOpenChange={handleOpen}>

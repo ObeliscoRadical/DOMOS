@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { useEntitlements } from '../contexts/EntitlementsContext';
 import api from '../lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -14,6 +15,7 @@ const formatEuro = (v) => new Intl.NumberFormat('pt-PT', { style: 'currency', cu
 const emptyForm = { code: '', description: '', category: '', subcategory: '', brand: '', supplier: '', supplier_nif: '', unit: 'unidade', purchase_price: 0, market_price: 0, waste_pct: 5, stock_current: 0, stock_min: 0, vat_rate: 23, notes: '', active: true };
 
 export default function MateriaisPage() {
+  const { canAccess, requireFeature } = useEntitlements();
   const [materials, setMaterials] = useState([]);
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -167,8 +169,8 @@ export default function MateriaisPage() {
         <Button data-testid="new-material-btn" onClick={openNew} className="bg-yellow-400 text-zinc-950 hover:bg-yellow-500 rounded-full font-semibold">
           <Plus size={16} className="mr-2" /> Novo Material
         </Button>
-        <Button data-testid="import-invoice-btn" onClick={() => setImportDialog({ open: true, step: 'upload', file: null, preview: null, decisions: {}, applying: false })} className="bg-zinc-100 text-zinc-950 hover:bg-white rounded-full font-semibold ml-2">
-          <ScanLine size={16} className="mr-2" /> Importar Fatura
+        <Button data-testid="import-invoice-btn" onClick={() => { if (requireFeature('importacao_faturas_stock_ia')) setImportDialog({ open: true, step: 'upload', file: null, preview: null, decisions: {}, applying: false }); }} className="bg-zinc-100 text-zinc-950 hover:bg-white rounded-full font-semibold ml-2">
+          <ScanLine size={16} className="mr-2" /> {canAccess('importacao_faturas_stock_ia') ? 'Importar Fatura (IA)' : '🔒 Importar Fatura (IA)'}
         </Button>
       </div>
 

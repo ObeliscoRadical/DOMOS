@@ -53,7 +53,7 @@ export default function SuperAdminPage() {
   const [planFilter, setPlanFilter] = useState('all');
 
   // Modals
-  const [planModal, setPlanModal] = useState({ open: false, company: null, plan: 'pro', status: 'active', interval: 'month', days_valid: 365, loading: false });
+  const [planModal, setPlanModal] = useState({ open: false, company: null, plan: 'start', days: 30, loading: false });
   const [passwordModal, setPasswordModal] = useState({ open: false, company: null, newPassword: '', loading: false });
   const [activeTab, setActiveTab] = useState('companies');
 
@@ -104,7 +104,7 @@ export default function SuperAdminPage() {
         (c.nif || '').includes(search);
 
       const matchesPlan =
-        planFilter === 'all' || (c.subscription?.plan || 'starter') === planFilter;
+        planFilter === 'all' || (c.subscription?.plan || 'pendente') === planFilter;
 
       return matchesSearch && matchesPlan;
     });
@@ -115,10 +115,8 @@ export default function SuperAdminPage() {
     setPlanModal({
       open: true,
       company,
-      plan: sub.plan || 'pro',
-      status: sub.status || 'active',
-      interval: sub.interval || 'month',
-      days_valid: 365,
+      plan: sub.plan && sub.status !== 'pending_plan' ? (sub.plan === 'start' ? 'pro' : sub.plan) : 'start',
+      days: 30,
       loading: false,
     });
   };
@@ -129,12 +127,10 @@ export default function SuperAdminPage() {
     try {
       await api.put(`/superadmin/companies/${planModal.company.id}/plan`, {
         plan: planModal.plan,
-        status: planModal.status,
-        interval: planModal.interval,
-        days_valid: Number(planModal.days_valid) || undefined,
+        days: planModal.plan === 'start' ? undefined : Number(planModal.days) || 30,
       });
-      toast.success(`Plano da empresa "${planModal.company.name}" atualizado para ${planModal.plan.toUpperCase()}`);
-      setPlanModal({ open: false, company: null, plan: 'pro', status: 'active', interval: 'month', days_valid: 365, loading: false });
+      toast.success(`Plano da empresa "${planModal.company.name}" ativado: ${planModal.plan.toUpperCase()} (sem cobrança)`);
+      setPlanModal({ open: false, company: null, plan: 'start', days: 30, loading: false });
       fetchDashboardData();
     } catch (err) {
       toast.error(err?.response?.data?.detail || 'Erro ao atualizar plano');
@@ -333,9 +329,10 @@ export default function SuperAdminPage() {
                 className="bg-zinc-900 border border-zinc-800 text-zinc-200 text-xs rounded-full px-4 h-11 focus:outline-none"
               >
                 <option value="all">Todos os Planos</option>
-                <option value="starter">Plano Starter</option>
-                <option value="pro">Plano Pro</option>
-                <option value="enterprise">Plano Enterprise</option>
+                <option value="start">Domus Start</option>
+                <option value="pro">Domus Pro</option>
+                <option value="complete">Domus Complete</option>
+                <option value="pendente">Sem plano ativado</option>
               </select>
 
               <Button
@@ -369,7 +366,7 @@ export default function SuperAdminPage() {
                     </tr>
                   ) : (
                     filteredCompanies.map((c) => {
-                      const plan = c.subscription?.plan || 'starter';
+                      const plan = c.subscription?.plan || 'pendente';
                       const isSuspended = c.status === 'suspended';
 
                       return (
@@ -389,7 +386,7 @@ export default function SuperAdminPage() {
                             <div className="flex items-center gap-2">
                               <Badge
                                 className={
-                                  plan === 'enterprise'
+                                  plan === 'complete'
                                     ? 'bg-purple-500/20 text-purple-300 border-purple-500/40 uppercase'
                                     : plan === 'pro'
                                     ? 'bg-yellow-500/20 text-yellow-300 border-yellow-500/40 uppercase'
@@ -579,10 +576,10 @@ export default function SuperAdminPage() {
           <DialogHeader>
             <DialogTitle className="text-xl font-black uppercase tracking-tight flex items-center gap-2">
               <Crown size={20} className="text-yellow-400" />
-              Alterar Plano Manualmente
+              Ativar Plano (administrativo)
             </DialogTitle>
             <DialogDescription className="text-zinc-400 text-xs">
-              Conceda qualquer plano SaaS à empresa <span className="text-white font-bold">{planModal.company?.name}</span> sem necessidade de cartão de crédito.
+              Ativação manual, sem Stripe e sem cobrança, para <span className="text-white font-bold">{planModal.company?.name}</span>. O Start (15,90 €, pagamento único) tem de estar ativo antes do Pro/Complete (30 dias, renovação manual).
             </DialogDescription>
           </DialogHeader>
 
@@ -594,47 +591,31 @@ export default function SuperAdminPage() {
                 onChange={(e) => setPlanModal((p) => ({ ...p, plan: e.target.value }))}
                 className="w-full mt-1.5 bg-zinc-900 border border-zinc-800 text-white rounded-xl p-3 text-sm focus:outline-none"
               >
-                <option value="starter">Starter (€ 29/mês — 2 Users, 5 Obras)</option>
-                <option value="pro">Pro (€ 79/mês — 10 Users, 25 Obras, CFO Virtual)</option>
-                <option value="enterprise">Enterprise (€ 199/mês — Ilimitado, Multi-Empresa)</option>
+                <option value="start">Domus Start — 15,90 € (uma vez, sem IA)</option>
+                <option value="pro">Domus Pro — 14,90 € / 30 dias (4 módulos de IA)</option>
+                <option value="complete">Domus Complete — 29,90 € / 30 dias (8 módulos de IA)</option>
               </select>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            {planModal.plan !== 'start' && (
               <div>
-                <Label className="text-xs text-zinc-400 uppercase">Status do Plano</Label>
-                <select
-                  value={planModal.status}
-                  onChange={(e) => setPlanModal((p) => ({ ...p, status: e.target.value }))}
+                <Label className="text-xs text-zinc-400 uppercase">Duração (dias, máx. 31)</Label>
+                <input
+                  type="number" min="1" max="31"
+                  value={planModal.days}
+                  onChange={(e) => setPlanModal((p) => ({ ...p, days: e.target.value }))}
                   className="w-full mt-1.5 bg-zinc-900 border border-zinc-800 text-white rounded-xl p-3 text-sm focus:outline-none"
-                >
-                  <option value="active">Ativo</option>
-                  <option value="trialing">Em Avaliação (Trial)</option>
-                  <option value="canceled">Cancelado</option>
-                </select>
+                />
+                <p className="text-[11px] text-zinc-500 mt-1">Repetir o mesmo plano ainda válido prolonga a partir do fim atual (renovação manual).</p>
               </div>
-
-              <div>
-                <Label className="text-xs text-zinc-400 uppercase">Validade</Label>
-                <select
-                  value={planModal.days_valid}
-                  onChange={(e) => setPlanModal((p) => ({ ...p, days_valid: e.target.value }))}
-                  className="w-full mt-1.5 bg-zinc-900 border border-zinc-800 text-white rounded-xl p-3 text-sm focus:outline-none"
-                >
-                  <option value="30">30 dias</option>
-                  <option value="90">90 dias</option>
-                  <option value="365">1 Ano (365 dias)</option>
-                  <option value="3650">Vitalício (10 Anos)</option>
-                </select>
-              </div>
-            </div>
+            )}
 
             <Button
               onClick={handleSavePlan}
               disabled={planModal.loading}
               className="w-full mt-4 h-12 rounded-full bg-yellow-400 hover:bg-yellow-500 text-zinc-950 font-bold uppercase tracking-wider text-xs"
             >
-              {planModal.loading ? <Loader2 className="animate-spin" size={16} /> : 'Confirmar e Atualizar Plano'}
+              {planModal.loading ? <Loader2 className="animate-spin" size={16} /> : 'Ativar plano'}
             </Button>
           </div>
         </DialogContent>

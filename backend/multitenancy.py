@@ -374,15 +374,19 @@ async def resolve_company_context(raw_db, subject_doc: dict | None, preferred_co
     if not company_id:
         company_id = get_default_company_id()
 
-    company = available_company_map.get(company_id)
-    if not company and company_id:
+    # O resumo de ``list_company_summaries`` NÃO traz ``subscription``: ler sempre o documento completo
+    # da empresa ativa (antes, ``company_has_plan`` era sempre falso para empresas não-padrão).
+    company = None
+    if company_id:
         company = await raw_db.companies.find_one({"id": company_id}, {"_id": 0})
-        if company:
+        if company and company_id not in available_company_map:
             available_companies = [*available_companies, {"id": company.get("id", ""), "name": company.get("name", ""), "slug": company.get("slug", ""), "status": company.get("status", "active")}]
     if company_id:
         set_request_company_id(company_id)
     sub = (company or {}).get("subscription") or {}
-    has_plan = bool(sub.get("plan") and sub.get("status") in ("active", "trialing")) or (company or {}).get("is_default", False)
+    from entitlements import resolve_effective_plan
+    effective = resolve_effective_plan(sub)
+    has_plan = effective["activated"] or (company or {}).get("is_default", False)
     activities = (company or {}).get("activities") or ["eletricidade"]
     return {
         "company_id": company_id or "",
@@ -390,6 +394,8 @@ async def resolve_company_context(raw_db, subject_doc: dict | None, preferred_co
         "company_slug": (company or {}).get("slug", ""),
         "company_status": (company or {}).get("status", "active"),
         "company_subscription": sub,
+        "company_effective_plan": effective["plan"],
+        "company_plan_expired": effective["expired"],
         "company_has_plan": has_plan,
         "activities": activities,
         "primary_company_id": primary_company_id or company_id or "",

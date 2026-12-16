@@ -11,6 +11,7 @@ import uuid
 import logging
 
 from emergentintegrations.llm.chat import LlmChat, UserMessage
+from ai_gate import require_ai_module
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +64,7 @@ def create_contabilista_router(db, get_current_user):
     @contabilista_router.post("/chat")
     async def chat(input: ChatRequest, user=Depends(get_current_user)):
         """Chat com contabilista IA (Gemini). Não streaming — resposta única."""
+        await require_ai_module(user, "contabilista_ia", db.raw)
         api_key = os.environ.get("EMERGENT_LLM_KEY", "")
         if not api_key:
             raise HTTPException(status_code=500, detail="EMERGENT_LLM_KEY não configurada")

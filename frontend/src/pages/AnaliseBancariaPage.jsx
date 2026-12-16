@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { useEntitlements } from '../contexts/EntitlementsContext';
 import api from '../lib/api';
 import {
   Upload, Loader2, TrendingUp, TrendingDown, Receipt, RefreshCw, Trash2,
@@ -27,6 +28,7 @@ const CAT_LABELS = {
 };
 
 export default function AnaliseBancariaPage() {
+  const { canAccess, requireFeature } = useEntitlements();
   const [analyses, setAnalyses] = useState([]);
   const [current, setCurrent] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -124,6 +126,8 @@ export default function AnaliseBancariaPage() {
 
   const handleUpload = async (file) => {
     if (!file) return;
+    // PDF é lido por IA (módulo «Análise Bancária com IA»); CSV/Excel/OFX seguem o fluxo manual para todos.
+    if (/\.pdf$/i.test(file.name) && !requireFeature('analise_bancaria_ia')) return;
     setUploading(true);
     try {
       const fd = new FormData();
@@ -208,7 +212,7 @@ export default function AnaliseBancariaPage() {
             buttonClassName="h-10 rounded-lg bg-blue-500/10 text-blue-400 border border-blue-500/30 hover:bg-blue-500/20 font-semibold"
             testIdPrefix="bank-analysis-reconcile"
           />
-          <input ref={fileRef} type="file" accept=".csv,.xlsx,.xls,.ofx,.qfx,.txt,.pdf" onChange={e => handleUpload(e.target.files?.[0])} className="hidden" />
+          <input ref={fileRef} type="file" accept={canAccess('analise_bancaria_ia') ? '.csv,.xlsx,.xls,.ofx,.qfx,.txt,.pdf' : '.csv,.xlsx,.xls,.ofx,.qfx,.txt'} onChange={e => handleUpload(e.target.files?.[0])} className="hidden" />
           <button
             data-testid="upload-statement-btn"
             onClick={() => fileRef.current?.click()}

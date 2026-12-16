@@ -1,19 +1,16 @@
 """
-Testes do Módulo Super Admin / Master SaaS Backoffice
+Super Admin = privilégio persistido; nunca deduzido do e-mail. (Ver também test_domus_plans_local.py.)
 """
-import pytest
-from superadmin import is_superadmin_user, SUPERADMIN_EMAILS
+from superadmin import is_superadmin_user, reserved_superadmin_emails
 
 
 def test_is_superadmin_verification():
-    # Regular user
     assert is_superadmin_user({"email": "cliente@empresa.pt", "role": "user"}) is False
     assert is_superadmin_user({"email": "gerente@construcao.pt", "role": "admin", "is_superadmin": False}) is False
-
-    # Superadmin by flag
-    assert is_superadmin_user({"email": "custom@admin.pt", "is_superadmin": True}) is True
-    assert is_superadmin_user({"email": "custom@admin.pt", "role": "superadmin"}) is True
-
-    # Superadmin by master email
-    assert is_superadmin_user({"email": "admin@domos.pt", "role": "admin"}) is True
-    assert is_superadmin_user({"email": "admin@obelisco.pt", "role": "admin"}) is True
+    # Superadmin só por flag persistida ou papel reservado
+    assert is_superadmin_user({"email": "custom@x.pt", "is_superadmin": True}) is True
+    assert is_superadmin_user({"email": "custom@x.pt", "role": "superadmin"}) is True
+    # E-mails "parecidos" ou até reservados NÃO bastam sem a flag persistida
+    for email in ("admin@domos.pt", "admin@obelisco.pt", "diego@obeliscoradical.pt", "admin.x@gmail.com", "domos@x.pt"):
+        assert is_superadmin_user({"email": email, "role": "admin"}) is False
+    assert "admin@domos.pt" in reserved_superadmin_emails()

@@ -14,6 +14,7 @@ import json
 import logging
 
 from emergentintegrations.llm.chat import LlmChat, UserMessage, FileContentWithMimeType
+from ai_gate import require_ai_module
 
 logger = logging.getLogger(__name__)
 
@@ -191,6 +192,7 @@ def create_invoices_router(db, get_current_user):
     @invoices_router.post("/extract")
     async def extract_from_upload(file: UploadFile = File(...), user=Depends(get_current_user)):
         """Upload a file and get AI-extracted invoice data. Does NOT save the invoice yet."""
+        await require_ai_module(user, "faturas_ia")
         filename = file.filename or "invoice"
         ext = Path(filename).suffix.lower() or ".bin"
         if ext not in [".pdf", ".jpg", ".jpeg", ".png", ".webp"]:

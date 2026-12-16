@@ -27,6 +27,7 @@ from openpyxl.styles import Font, PatternFill
 from pymongo.errors import DuplicateKeyError
 
 from emergentintegrations.llm.chat import LlmChat, UserMessage, FileContentWithMimeType
+from ai_gate import require_ai_module
 
 logger = logging.getLogger(__name__)
 
@@ -1057,6 +1058,7 @@ def create_expenses_router(db, get_current_user):
     @expenses_router.post("/extract")
     async def extract_from_upload(file: UploadFile = File(...), user=Depends(get_current_user)):
         """Upload a file and get AI-extracted invoice data with smart categorization and duplicate detection."""
+        await require_ai_module(user, "despesas_ia")
         filename = file.filename or "invoice"
         ext = Path(filename).suffix.lower() or ".bin"
         if ext not in [".pdf", ".jpg", ".jpeg", ".png", ".webp"]:
@@ -1381,6 +1383,7 @@ def create_expenses_router(db, get_current_user):
     async def ai_categorize_expenses(user=Depends(get_current_user)):
         """Re-categorize all expenses using AI (keyword matching + LLM fallback).
         Only touches expenses with category 'Outros' or missing type."""
+        await require_ai_module(user, "despesas_ia")
         api_key = os.environ.get("EMERGENT_LLM_KEY", "")
 
         all_exp = await db.expenses.find({}, {"_id": 0}).to_list(5000)

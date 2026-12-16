@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Badge } from '@/components/ui/badge';
 import { Plus, Trash2, Pencil, FileText, Calculator, Search, Loader2, ChevronDown, Download, Upload, Copy, History, ClipboardCheck, Printer, Truck } from 'lucide-react';
 import { generateChecklistPDF } from '../lib/checklistPdf';
+import { useEntitlements } from '../contexts/EntitlementsContext';
 import SupplierRequestDialog from '../components/SupplierRequestDialog';
 import { toast } from 'sonner';
 
@@ -40,6 +41,8 @@ const statusLabels = {
 };
 
 export default function OrcamentosPage() {
+  const { canAccess, requireFeature } = useEntitlements();
+  const aiPrices = canAccess('orcamentos_ia');
   const [budgets, setBudgets] = useState([]);
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -189,8 +192,8 @@ export default function OrcamentosPage() {
     const next = [...items];
     next[idx] = { ...next[idx], name: itemName, _customName: false };
     setItems(next);
-    // Auto-search price when item is selected
-    if (itemName) {
+    // Estimativa de preço por IA ao escolher o item: só com «Orçamentos com base em IA» (nunca no Start)
+    if (itemName && aiPrices) {
       searchPrice(idx, itemName);
     }
   };
@@ -199,6 +202,7 @@ export default function OrcamentosPage() {
     const item = items[idx];
     const itemName = overrideName || item.name;
     if (!itemName) { toast.error('Insira o nome do item primeiro'); return; }
+    if (!requireFeature('orcamentos_ia')) return;
     const searchKey = item._key;
     setSearchingPrice(prev => ({ ...prev, [searchKey]: true }));
     try {
@@ -220,11 +224,11 @@ export default function OrcamentosPage() {
           { duration: 6000 }
         );
       } else {
-        toast.error(`Nao foi possivel encontrar preco para: ${itemName}`);
+        toast.error(`A IA não conseguiu estimar um preço para: ${itemName}`);
       }
     } catch (err) {
       console.error('Price lookup error:', err.message);
-      toast.error('Erro na pesquisa de preco');
+      toast.error(err?.response?.data?.detail || 'Erro ao estimar o preço');
     } finally {
       setSearchingPrice(prev => ({ ...prev, [searchKey]: false }));
     }
@@ -238,13 +242,14 @@ export default function OrcamentosPage() {
   const [searchingAll, setSearchingAll] = useState(false);
 
   const searchAllPrices = async () => {
+    if (!requireFeature('orcamentos_ia')) return;
     const itemsWithoutPrice = items.filter(i => i.name && i.unit_cost === 0);
     if (itemsWithoutPrice.length === 0) {
       toast.info('Todos os itens ja tem preco definido');
       return;
     }
     setSearchingAll(true);
-    toast.info(`A pesquisar precos para ${itemsWithoutPrice.length} itens. Aguarde...`, { duration: 5000 });
+    toast.info(`A estimar preços com IA para ${itemsWithoutPrice.length} itens. Aguarde...`, { duration: 5000 });
 
     // Collect all results FIRST, then batch update once
     const priceResults = {};
@@ -532,7 +537,7 @@ export default function OrcamentosPage() {
               <div className="flex items-center justify-between mb-3">
                 <div>
                   <Label className="text-zinc-300 text-base font-semibold">Itens do Orçamento</Label>
-                  <p className="text-xs text-zinc-500 mt-0.5">Selecione categoria e item, ou escreva livremente. Clique na lupa para pesquisar precos.</p>
+                  <p className="text-xs text-zinc-500 mt-0.5">Selecione categoria e item, ou escreva livremente. Introduza o custo à mão ou, com o módulo «Orçamentos com base em IA», peça uma estimativa (não são preços de lojas ou fornecedores).</p>
                 </div>
                 <div className="flex gap-2">
                   <Button
@@ -544,7 +549,7 @@ export default function OrcamentosPage() {
                     className="border-yellow-400/50 text-yellow-400 hover:bg-yellow-400/10 rounded-full text-xs"
                   >
                     {searchingAll ? <Loader2 size={14} className="mr-1 animate-spin" /> : <Search size={14} className="mr-1" />}
-                    {searchingAll ? 'A pesquisar...' : 'Pesquisar Todos'}
+                    {searchingAll ? 'A estimar...' : (aiPrices ? 'Estimar preços (IA)' : '🔒 Estimar preços (IA)')}
                   </Button>
                   <Button data-testid="add-item-btn" onClick={addItem} variant="outline" size="sm" className="border-zinc-700 text-zinc-300 hover:bg-zinc-800 rounded-full text-xs">
                     <Plus size={14} className="mr-1" /> Item
@@ -659,7 +664,7 @@ export default function OrcamentosPage() {
                               disabled={isSearching}
                               size="sm"
                               className="bg-yellow-400/20 text-yellow-400 hover:bg-yellow-400/30 rounded-lg h-9 w-9 p-0 shrink-0"
-                              title="Pesquisar preco na internet"
+                              title={aiPrices ? 'Estimar preço com IA (estimativa, não é preço de loja)' : 'Módulo de IA bloqueado: introduza o custo manualmente'}
                             >
                               {isSearching ? <Loader2 size={14} className="animate-spin" /> : <Search size={14} />}
                             </Button>

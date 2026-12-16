@@ -2,7 +2,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
-import { Upload, FileText, Loader2, Sparkles, AlertTriangle } from 'lucide-react';
+import { Upload, FileText, Loader2, Sparkles, AlertTriangle, Lock } from 'lucide-react';
+import { useEntitlements } from '../../contexts/EntitlementsContext';
 
 export const ExpenseFormDialog = ({
   open,
@@ -25,6 +26,9 @@ export const ExpenseFormDialog = ({
   onSave,
   formatEuro,
 }) => {
+  const { canAccess, requireFeature } = useEntitlements();
+  const aiOk = canAccess('despesas_ia');
+  const pickFile = () => { if (requireFeature('despesas_ia')) fileInputRef.current?.click(); };
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="bg-zinc-950 border-zinc-800 max-w-3xl max-h-[90vh] overflow-y-auto">
@@ -45,17 +49,17 @@ export const ExpenseFormDialog = ({
             ) : form.invoice_file ? (
               <div className="flex flex-col items-center gap-2">
                 <div className="flex items-center gap-2 text-green-400"><FileText size={20} /><span className="font-medium text-sm">Fatura carregada</span></div>
-                <Button size="sm" variant="outline" onClick={() => fileInputRef.current?.click()} className="border-zinc-700 text-zinc-300 rounded-full text-xs">Carregar outra</Button>
+                <Button size="sm" variant="outline" onClick={pickFile} className="border-zinc-700 text-zinc-300 rounded-full text-xs">Carregar outra</Button>
               </div>
             ) : (
               <div className="flex flex-col items-center gap-3">
                 <Sparkles className="text-yellow-400" size={32} />
                 <div>
                   <p className="text-white font-semibold">Upload de Fatura (PDF / Imagem)</p>
-                  <p className="text-xs text-zinc-500 mt-1">A IA extrai NIF, fornecedor, valor, IVA, data e categoria automaticamente</p>
+                  <p className="text-xs text-zinc-500 mt-1">{aiOk ? 'A IA preenche NIF, fornecedor, valor, IVA e data; reveja sempre antes de guardar.' : 'Módulo «Despesas com IA» (Pro): sem ele, preencha os campos abaixo manualmente.'}</p>
                 </div>
-                <Button data-testid="upload-invoice-btn" onClick={() => fileInputRef.current?.click()} className="bg-yellow-400 text-zinc-950 hover:bg-yellow-500 rounded-full font-semibold">
-                  <Upload size={16} className="mr-2" /> Escolher ficheiro
+                <Button data-testid="upload-invoice-btn" onClick={pickFile} className="bg-yellow-400 text-zinc-950 hover:bg-yellow-500 rounded-full font-semibold">
+                  {aiOk ? <Upload size={16} className="mr-2" /> : <Lock size={16} className="mr-2" />} {aiOk ? 'Escolher ficheiro' : 'Ler fatura com IA (bloqueado)'}
                 </Button>
               </div>
             )}

@@ -8,6 +8,14 @@ export const PLAN_START = 'start';
 export const PLAN_PRO = 'pro';
 export const PLAN_COMPLETE = 'complete';
 
+// Módulos de IA (cadeados). A decisão final é SEMPRE do servidor; aqui só se espelha o que ele devolve.
+export const AI_MODULE_KEYS = [
+  'contabilista_ia', 'despesas_ia', 'faturas_ia', 'orcamentos_ia',
+  'cfo_ia', 'analise_bancaria_ia', 'importacao_propostas_ia', 'importacao_faturas_stock_ia',
+];
+export const PRO_PRICE = '14,90 €';
+export const COMPLETE_PRICE = '29,90 €';
+
 export function EntitlementsProvider({ children }) {
   const { user } = useAuth();
   const [entitlements, setEntitlements] = useState(null);
@@ -46,8 +54,11 @@ export function EntitlementsProvider({ children }) {
     }
   }, []);
 
+  // Módulos de IA ficam bloqueados enquanto os direitos não chegam do servidor (falha fechada);
+  // tudo o que não é IA é manual e está sempre disponível.
   const canAccess = useCallback((featureKey) => {
-    if (!entitlements?.features) return true; // fallback permissivo enquanto carrega
+    if (!AI_MODULE_KEYS.includes(featureKey)) return true;
+    if (!entitlements?.features) return false;
     return Boolean(entitlements.features[featureKey]);
   }, [entitlements]);
 
@@ -57,7 +68,7 @@ export function EntitlementsProvider({ children }) {
     const detail = entitlements?.features_details?.[featureKey];
     const targetPlan = detail?.min_plan || PLAN_PRO;
     const title = customTitle || detail?.upsell_title || detail?.name || 'Funcionalidade Exclusiva';
-    const description = customDesc || detail?.upsell_desc || detail?.description || 'Faça upgrade do seu plano para desbloquear este recurso.';
+    const description = customDesc || detail?.upsell_desc || detail?.description || 'Este módulo de IA não está incluído no seu plano atual.';
 
     trackEvent('locked_feature_clicked', targetPlan, featureKey, { title });
 
@@ -88,10 +99,15 @@ export function EntitlementsProvider({ children }) {
     isStart,
     isPro,
     isComplete,
-    planName: entitlements?.plan_name || 'DOMOS Start',
+    planName: entitlements?.plan_name || 'Domus Start',
     planBadge: entitlements?.plan_badge || 'Start',
-    maxActivities: entitlements?.max_activities || 1,
-    limits: entitlements?.limits || { max_users: 2, max_active_works: 5, max_activities: 1 },
+    periodEnd: entitlements?.period_end || null,
+    daysLeft: entitlements?.days_left ?? null,
+    planExpired: Boolean(entitlements?.expired),
+    planActivated: Boolean(entitlements?.activated),
+    aiModulesAllowed: entitlements?.ai_modules_allowed || [],
+    maxActivities: 99,
+    limits: {},
     canAccess,
     requireFeature,
     upsellModal,
@@ -118,12 +134,17 @@ export function useEntitlements() {
       isStart: true,
       isPro: false,
       isComplete: false,
-      planName: 'DOMOS Start',
+      planName: 'Domus Start',
       planBadge: 'Start',
-      maxActivities: 1,
-      limits: { max_users: 2, max_active_works: 5, max_activities: 1 },
-      canAccess: () => true,
-      requireFeature: () => true,
+      periodEnd: null,
+      daysLeft: null,
+      planExpired: false,
+      planActivated: false,
+      aiModulesAllowed: [],
+      maxActivities: 99,
+      limits: {},
+      canAccess: (k) => !AI_MODULE_KEYS.includes(k),
+      requireFeature: (k) => !AI_MODULE_KEYS.includes(k),
       upsellModal: { open: false },
       closeUpsell: () => {},
       trackEvent: () => {},

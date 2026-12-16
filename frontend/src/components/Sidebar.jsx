@@ -16,49 +16,49 @@ const navItems = [
   { path: '/propostas', label: 'Propostas', icon: ClipboardList, mod: 'propostas' },
   { path: '/legenda-quadro', label: 'Legenda de Quadro', icon: LayoutGrid, mod: 'propostas', industry: 'eletricidade' },
   { path: '/mascara-din', label: 'Máscara DIN', icon: Ruler, mod: 'propostas', industry: 'eletricidade' },
-  { path: '/obras', label: 'Obras', icon: HardHat, mod: 'obras', feature: 'works_management' },
-  { path: '/caixa-obra', label: 'Caixa da Obra', icon: Wallet, mod: 'obras', feature: 'caixa_obra' },
+  { path: '/obras', label: 'Obras', icon: HardHat, mod: 'obras' },
+  { path: '/caixa-obra', label: 'Caixa da Obra', icon: Wallet, mod: 'obras' },
   { path: '/agenda', label: 'Agenda', icon: CalendarDays, mod: 'agenda' },
   { path: '/despesas', label: 'Despesas', icon: Receipt, mod: 'despesas' },
-  { path: '/custos-fixos', label: 'Custos Fixos', icon: Repeat, mod: 'custos_fixos', feature: 'breakeven_pipeline' },
+  { path: '/custos-fixos', label: 'Custos Fixos', icon: Repeat, mod: 'custos_fixos' },
   { path: '/faturas', label: 'Faturas', icon: FileCheck, mod: 'faturas' },
-  { path: '/financeiro', label: 'Financeiro', icon: LineChart, mod: 'financeiro', feature: 'financial_dashboard_advanced' },
-  { path: '/analise-bancaria', label: 'Análise Bancária', icon: Building2, mod: 'financeiro', feature: 'bank_analysis' },
-  { path: '/contas-previstas', label: 'Contas Previstas', icon: CalendarCheck, mod: 'financeiro', feature: 'financial_dashboard_advanced' },
-  { path: '/custos-recorrentes', label: 'Custos Recorrentes', icon: Repeat, mod: 'financeiro', feature: 'financial_dashboard_advanced' },
-  { path: '/cfo-virtual', label: 'CFO Virtual', icon: BrainCircuit, mod: 'financeiro', feature: 'cfo_virtual' },
-  { path: '/ponto-equilibrio', label: 'Ponto Equilíbrio', icon: Target, mod: 'ponto_equilibrio', feature: 'breakeven_pipeline' },
+  { path: '/financeiro', label: 'Financeiro', icon: LineChart, mod: 'financeiro' },
+  { path: '/analise-bancaria', label: 'Análise Bancária', icon: Building2, mod: 'financeiro', feature: 'analise_bancaria_ia' },
+  { path: '/contas-previstas', label: 'Contas Previstas', icon: CalendarCheck, mod: 'financeiro' },
+  { path: '/custos-recorrentes', label: 'Custos Recorrentes', icon: Repeat, mod: 'financeiro' },
+  { path: '/cfo-virtual', label: 'CFO Virtual', icon: BrainCircuit, mod: 'financeiro', feature: 'cfo_ia' },
+  { path: '/ponto-equilibrio', label: 'Ponto Equilíbrio', icon: Target, mod: 'ponto_equilibrio' },
   { path: '/contabilista', label: 'Contabilista IA', icon: BrainCircuit, mod: 'contabilista', feature: 'contabilista_ia' },
-  { path: '/relatorios', label: 'Relatórios', icon: FileBarChart, mod: 'relatorios', feature: 'kpis_operacionais' },
-  { path: '/guias', label: 'Guias Transporte', icon: Truck, mod: 'transporte_guias', feature: 'transport_guides' },
-  { path: '/pipeline', label: 'Pipeline', icon: GitBranch, mod: 'obras', feature: 'breakeven_pipeline' },
+  { path: '/relatorios', label: 'Relatórios', icon: FileBarChart, mod: 'relatorios' },
+  { path: '/guias', label: 'Guias Transporte', icon: Truck, mod: 'transporte_guias' },
+  { path: '/pipeline', label: 'Pipeline', icon: GitBranch, mod: 'obras' },
   { path: '/perfil-cliente', label: 'Perfil Cliente', icon: UserCircle, mod: 'obras' },
-  { path: '/tech', label: 'Portal Técnico', icon: Wrench, mod: 'tech_portal', feature: 'tech_portal_gps' },
+  { path: '/tech', label: 'Portal Técnico', icon: Wrench, mod: 'tech_portal' },
 ];
 
 const pedidosServicoItems = [
   { path: '/pedidos-servico', label: 'Pedidos de Serviço', icon: Zap, mod: 'obras' },
-  { path: '/ponto-gps', label: 'Ponto GPS', icon: Clock, mod: 'assiduidade', feature: 'tech_portal_gps' },
-  { path: '/relatorios-ponto', label: 'Relatórios Ponto', icon: BarChart3, mod: 'assiduidade', feature: 'tech_portal_gps' },
+  { path: '/ponto-gps', label: 'Ponto GPS', icon: Clock, mod: 'assiduidade' },
+  { path: '/relatorios-ponto', label: 'Relatórios Ponto', icon: BarChart3, mod: 'assiduidade' },
 ];
 
 const externalItems = [];
 
 const salariosItems = [
-  { path: '/funcionarios', label: 'Funcionários', icon: Wallet, mod: 'funcionarios', feature: 'salarios_rh' },
-  { path: '/mensagens-tecnicos', label: 'Mensagens Técnicos', icon: MessageSquare, mod: 'funcionarios', feature: 'salarios_rh' },
-  { path: '/assiduidade', label: 'Assiduidade', icon: CalendarCheck2, mod: 'assiduidade', feature: 'salarios_rh' },
-  { path: '/processamento-salarial', label: 'Processamento', icon: Calculator, mod: 'salarios', feature: 'salarios_rh' },
-  { path: '/creditos', label: 'Créditos', icon: PiggyBank, mod: 'salarios', feature: 'salarios_rh' },
-  { path: '/config-salariais', label: 'Config. Salariais', icon: Coins, mod: 'salarios', feature: 'salarios_rh' },
+  { path: '/funcionarios', label: 'Funcionários', icon: Wallet, mod: 'funcionarios' },
+  { path: '/mensagens-tecnicos', label: 'Mensagens Técnicos', icon: MessageSquare, mod: 'funcionarios' },
+  { path: '/assiduidade', label: 'Assiduidade', icon: CalendarCheck2, mod: 'assiduidade' },
+  { path: '/processamento-salarial', label: 'Processamento', icon: Calculator, mod: 'salarios' },
+  { path: '/creditos', label: 'Créditos', icon: PiggyBank, mod: 'salarios' },
+  { path: '/config-salariais', label: 'Config. Salariais', icon: Coins, mod: 'salarios' },
 ];
 
 const adminItems = [
   { path: '/superadmin', label: 'Painel Master (SaaS)', icon: Crown, mod: 'configuracoes' },
   { path: '/planos', label: 'Planos & Subscrição', icon: CreditCard, mod: 'configuracoes' },
-  { path: '/materiais', label: 'Materiais & Stock', icon: Package, mod: 'materiais', feature: 'materials_stock' },
-  { path: '/mao-de-obra', label: 'Mão de Obra', icon: Users, mod: 'materiais', feature: 'materials_stock' },
-  { path: '/produtividades', label: 'Produtividades', icon: Timer, mod: 'materiais', feature: 'kpis_operacionais' },
+  { path: '/materiais', label: 'Materiais & Stock', icon: Package, mod: 'materiais' },
+  { path: '/mao-de-obra', label: 'Mão de Obra', icon: Users, mod: 'materiais' },
+  { path: '/produtividades', label: 'Produtividades', icon: Timer, mod: 'materiais' },
   { path: '/empresas', label: 'Empresas', icon: Building2, mod: 'utilizadores' },
   { path: '/utilizadores', label: 'Utilizadores', icon: UserCog, mod: 'utilizadores' },
   { path: '/biblioteca', label: 'Biblioteca', icon: BookOpen, mod: 'biblioteca' },
@@ -80,15 +80,8 @@ export default function Sidebar() {
   const { branding } = useBranding();
   const { hasActivity, displayName, isMultiService, activities } = useIndustry();
   const { country, countryConfig } = useCountry();
-  const { canAccess, requireFeature } = useEntitlements();
+  const { canAccess } = useEntitlements();
   const unreadAdmin = useUnreadAdminMessages();
-
-  const handleNavClick = (e, item) => {
-    if (item.feature && !canAccess(item.feature)) {
-      e.preventDefault();
-      requireFeature(item.feature, item.label, `O módulo ${item.label} está disponível em planos superiores.`);
-    }
-  };
 
   return (
     <aside
@@ -136,7 +129,6 @@ export default function Sidebar() {
               <Link
                 key={item.path}
                 to={item.path}
-                onClick={(e) => handleNavClick(e, item)}
                 data-testid={`nav-${item.path.replace('/', '') || 'dashboard'}`}
                 className={`flex items-center justify-between px-4 py-3 rounded-xl transition-all duration-300 ${
                   isActive
@@ -211,7 +203,6 @@ export default function Sidebar() {
             <Link
               key={item.path}
               to={item.path}
-              onClick={(e) => handleNavClick(e, item)}
               data-testid={`nav-${item.path.replace('/', '')}`}
               className={`flex items-center justify-between px-4 py-2.5 rounded-xl transition-all duration-300 ${
                 isActive
@@ -253,7 +244,6 @@ export default function Sidebar() {
             <Link
               key={item.path}
               to={item.path}
-              onClick={(e) => handleNavClick(e, item)}
               data-testid={`nav-${item.path.replace('/', '')}`}
               className={`flex items-center justify-between px-4 py-2.5 rounded-xl transition-all duration-300 ${
                 isActive

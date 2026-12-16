@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useEntitlements } from '../contexts/EntitlementsContext';
 import api from '../lib/api';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -20,6 +21,8 @@ function SnapshotCard({ testId, label, value, hint, color = 'text-white' }) {
 }
 
 export default function CfoVirtualPage() {
+  const { canAccess, requireFeature } = useEntitlements();
+  const cfoAi = canAccess('cfo_ia');
   const [dashboard, setDashboard] = useState(null);
   const [analysis, setAnalysis] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -41,6 +44,7 @@ export default function CfoVirtualPage() {
   useEffect(() => { fetchDashboard(); }, [fetchDashboard]);
 
   const runDiagnosis = async () => {
+    if (!requireFeature('cfo_ia')) return;
     setAnalyzing(true);
     try {
       const { data } = await api.post('/cfo-virtual/analyze', {});
@@ -77,7 +81,7 @@ export default function CfoVirtualPage() {
               <RefreshCw size={16} className="mr-2" /> Atualizar
             </Button>
             <Button data-testid="run-cfo-analysis" onClick={runDiagnosis} disabled={analyzing} className="rounded-full bg-yellow-400 text-zinc-950 hover:bg-yellow-300 font-semibold">
-              <ShieldAlert size={16} className="mr-2" /> {analyzing ? 'A analisar realidade...' : 'Gerar ordens do dia'}
+              <ShieldAlert size={16} className="mr-2" /> {analyzing ? 'A analisar realidade...' : (cfoAi ? 'Gerar ordens do dia (IA)' : '🔒 Gerar ordens do dia (IA)')}
             </Button>
           </div>
         </div>

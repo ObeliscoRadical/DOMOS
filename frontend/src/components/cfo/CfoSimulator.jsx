@@ -7,15 +7,18 @@ import { Card, CardContent } from '@/components/ui/card';
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid, ReferenceLine } from 'recharts';
 import { Sparkles, TrendingUp } from 'lucide-react';
 import { toast } from 'sonner';
+import { useEntitlements } from '../../contexts/EntitlementsContext';
 
 const formatEuro = (v) => new Intl.NumberFormat('pt-PT', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }).format(v || 0);
 
 export const CfoSimulator = ({ dashboard }) => {
+  const { requireFeature } = useEntitlements();
   const [form, setForm] = useState({ monthly_cost_cut: 0, urgent_collection_boost: 0, horizon_months: 6 });
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null);
 
   const runSimulation = async () => {
+    if (!requireFeature('cfo_ia')) return;
     setLoading(true);
     try {
       const { data } = await api.post('/cfo-virtual/simulator', form);

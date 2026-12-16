@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { useEntitlements } from '../contexts/EntitlementsContext';
 import api from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { CheckCircle2, Clock, AlertTriangle, Receipt as ReceiptIcon } from 'lucide-react';
@@ -36,6 +37,7 @@ const addDays = (dateStr, days) => {
 const MONTHS = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
 
 export default function FaturasPage() {
+  const { requireFeature } = useEntitlements();
   const [invoices, setInvoices] = useState([]);
   const [summary, setSummary] = useState(null);
   const [clients, setClients] = useState([]);
@@ -133,6 +135,7 @@ export default function FaturasPage() {
   };
 
   const handleUpload = async (file) => {
+    if (file && !requireFeature('faturas_ia')) return;
     if (!file) return;
     setExtracting(true);
     try {

@@ -2,15 +2,19 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
-import { Upload, Loader2, FileText, Sparkles } from 'lucide-react';
+import { Upload, Loader2, FileText, Sparkles, Lock } from 'lucide-react';
+import { useEntitlements } from '../../contexts/EntitlementsContext';
 
 export const InvoiceFormDialog = ({ open, onOpenChange, editing, form, setField, extracting, fileInputRef, onUpload, onSave }) => {
+  const { canAccess, requireFeature } = useEntitlements();
+  const aiOk = canAccess('faturas_ia');
+  const pickFile = () => { if (requireFeature('faturas_ia')) fileInputRef.current?.click(); };
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="bg-zinc-950 border-zinc-800 max-w-3xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="text-2xl font-black uppercase text-white">{editing ? 'Editar' : 'Nova'} Fatura</DialogTitle>
-          <DialogDescription className="text-zinc-500">Faça upload da fatura e a IA preenche tudo automaticamente.</DialogDescription>
+          <DialogDescription className="text-zinc-500">Preencha os dados manualmente ou, com o módulo «Faturas com IA», carregue a fatura para pré-preencher.</DialogDescription>
         </DialogHeader>
 
         {!editing && (
@@ -19,9 +23,9 @@ export const InvoiceFormDialog = ({ open, onOpenChange, editing, form, setField,
             {extracting ? (
               <div className="flex flex-col items-center gap-3 text-yellow-400"><Loader2 className="animate-spin" size={32} /><p className="font-medium">A ler fatura com IA...</p><p className="text-xs text-zinc-500">Isto pode demorar 10-20 segundos</p></div>
             ) : form.invoice_file ? (
-              <div className="flex flex-col items-center gap-2"><div className="flex items-center gap-2 text-green-400"><FileText size={20} /><span className="font-medium text-sm">Fatura carregada</span></div><Button size="sm" variant="outline" onClick={() => fileInputRef.current?.click()} className="border-zinc-700 text-zinc-300 rounded-full text-xs">Carregar outra</Button></div>
+              <div className="flex flex-col items-center gap-2"><div className="flex items-center gap-2 text-green-400"><FileText size={20} /><span className="font-medium text-sm">Fatura carregada</span></div><Button size="sm" variant="outline" onClick={pickFile} className="border-zinc-700 text-zinc-300 rounded-full text-xs">Carregar outra</Button></div>
             ) : (
-              <div className="flex flex-col items-center gap-3"><Sparkles className="text-yellow-400" size={32} /><div><p className="text-white font-semibold">Upload de Fatura (PDF / Imagem)</p><p className="text-xs text-zinc-500 mt-1">A IA extrai nº, cliente, NIF, datas, valores e IVA automaticamente</p></div><Button data-testid="upload-invoice-btn" onClick={() => fileInputRef.current?.click()} className="bg-yellow-400 text-zinc-950 hover:bg-yellow-500 rounded-full font-semibold"><Upload size={16} className="mr-2" /> Escolher ficheiro</Button></div>
+              <div className="flex flex-col items-center gap-3"><Sparkles className="text-yellow-400" size={32} /><div><p className="text-white font-semibold">Upload de Fatura (PDF / Imagem)</p><p className="text-xs text-zinc-500 mt-1">{aiOk ? 'A IA pré-preenche nº, cliente, NIF, datas, valores e IVA; reveja antes de guardar.' : 'Módulo «Faturas com IA» (Pro): sem ele, preencha os dados manualmente.'}</p></div><Button data-testid="upload-invoice-btn" onClick={pickFile} className="bg-yellow-400 text-zinc-950 hover:bg-yellow-500 rounded-full font-semibold">{aiOk ? <Upload size={16} className="mr-2" /> : <Lock size={16} className="mr-2" />}{aiOk ? 'Escolher ficheiro' : 'Ler fatura com IA (bloqueado)'}</Button></div>
             )}
           </div>
         )}

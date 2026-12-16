@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import api from '../lib/api';
 import { Download } from 'lucide-react';
 import { toast } from 'sonner';
+import { useEntitlements } from '../contexts/EntitlementsContext';
 import { ExpensesToolbar } from '../components/expenses/ExpensesToolbar';
 import { ExpensesOverview } from '../components/expenses/ExpensesOverview';
 import { ExpensesTable } from '../components/expenses/ExpensesTable';
@@ -27,6 +28,7 @@ const emptyForm = {
 };
 
 export default function DespesasPage() {
+  const { canAccess, requireFeature } = useEntitlements();
   const [expenses, setExpenses] = useState([]);
   const [summary, setSummary] = useState(null);
   const [categories, setCategories] = useState([]);
@@ -123,6 +125,7 @@ export default function DespesasPage() {
 
   const handleUpload = async (file) => {
     if (!file) return;
+    if (!requireFeature('despesas_ia')) return;
     setExtracting(true);
     setDuplicateWarning(null);
     setSuggestions(null);
@@ -213,6 +216,7 @@ export default function DespesasPage() {
   };
 
   const handleAICategorize = async () => {
+    if (!requireFeature('despesas_ia')) return;
     setCategorizing(true);
     try {
       const { data } = await api.post('/expenses/ai-categorize');
@@ -265,6 +269,7 @@ export default function DespesasPage() {
         loading={loading}
         onNew={openNew}
         onCategorize={handleAICategorize}
+        aiLocked={!canAccess('despesas_ia')}
         categorizing={categorizing}
       />
 

@@ -1,0 +1,456 @@
+"""
+Testes LOCAIS (sem rede, sem Stripe, sem IA real) do modelo Start / Pro / Complete.
+
+Usam um MongoDB simulado em memória (mongomock-motor) e dados fictícios. Todas as chamadas a IA
+são substituídas por um contador: provam que, sem direito, NENHUMA chamada ao modelo acontece.
+
+Executar:  cd backend && python -m pytest tests/test_domus_plans_local.py -q
+"""
+import io
+import os
+import sys
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+BACKEND = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(BACKEND))
+
+os.environ["MONGO_URL"] = "mongodb://localhost:27017"
+os.environ["DB_NAME"] = f"domus_local_{uuid.uuid4().hex[:6]}"
+os.environ["JWT_SECRET"] = "local-test-secret-local-test-secret-123456"
+os.environ["ADMIN_EMAIL"] = "owner@example.test"
+os.environ["ADMIN_PASSWORD"] = "owner-pass-123"
+os.environ["EMERGENT_LLM_KEY"] = "fake-key-never-used"
+os.environ.pop("STRIPE_SECRET_KEY", None)
+
+import motor.motor_asyncio as _motor  # noqa: E402
+from mongomock_motor import AsyncMongoMockClient  # noqa: E402
+
+_motor.AsyncIOMotorClient = AsyncMongoMockClient
+
+from fastapi.testclient import TestClient  # noqa: E402
+import server  # noqa: E402
+from emergentintegrations.llm import chat as llm_chat  # noqa: E402
+from entitlements import (  # noqa: E402
+    AI_MODULES, COMPLETE_AI_MODULES, PRO_AI_MODULES, COMPLETE_ONLY_AI_MODULES,
+    get_plan_entitlements, resolve_effective_plan,
+)
+
+OWNER = {"email": "owner@example.test", "password": "owner-pass-123"}
+PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 64
+PDF = b"%PDF-1.4\n" + b"0" * 64
+
+
+class LLMSpy:
+    calls = 0
+
+
+@pytest.fixture(autouse=True)
+def fake_llm(monkeypatch):
+    LLMSpy.calls = 0
+
+    async def fake_send(self, message):
+        LLMSpy.calls += 1
+        return '{"price": 10, "price_min": 8, "price_max": 12, "margin": 0.6, "install_cost": 5, "unit": "unidade", "source": "x", "supplier": "Fornecedor Ficticio", "lines": [], "items": []}'
+
+    async def fake_stream(self, message, *a, **k):
+        LLMSpy.calls += 1
+        yield llm_chat.StreamDone(content="{}")
+
+    monkeypatch.setattr(llm_chat.LlmChat, "send_message", fake_send)
+    monkeypatch.setattr(llm_chat.LlmChat, "stream_message", fake_stream)
+    monkeypatch.setattr(llm_chat.LlmChat, "send_message_multimodal_response", fake_send)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _cleanup_uploads():
+    """Os testes gravam ficheiros fictícios em backend/uploads; remove os que criarem."""
+    root = BACKEND / "uploads"
+    before = {p for p in root.rglob("*") if p.is_file()} if root.exists() else set()
+    yield
+    if root.exists():
+        for p in root.rglob("*"):
+            if p.is_file() and p not in before:
+                p.unlink()
+
+
+@pytest.fixture(scope="module")
+def client():
+    with TestClient(server.app, base_url="https://testserver") as c:
+        yield c
+
+
+def _auth(token):
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture(scope="module")
+def owner(client):
+    r = client.post("/api/auth/login", json=OWNER)
+    assert r.status_code == 200, r.text
+    client.cookies.clear()
+    assert r.json()["is_superadmin"] is True
+    return _auth(r.json()["access_token"])
+
+
+def register(client, tag):
+    email = f"{tag}-{uuid.uuid4().hex[:6]}@example.test"
+    r = client.post("/api/auth/register", json={
+        "name": "Responsável Fictício", "email": email, "password": "segredo123",
+        "company_name": f"Empresa Fictícia {tag}"})
+    assert r.status_code == 200, r.text
+    client.cookies.clear()  # o cookie da sessão sobrepõe-se ao Bearer: só usamos Bearer nos testes
+    d = r.json()
+    return {"email": email, "company_id": d["company_id"], "headers": _auth(d["access_token"]), "reg": d}
+
+
+def activate(client, owner, company_id, plan, days=None):
+    body = {"plan": plan}
+    if days is not None:
+        body["days"] = days
+    return client.put(f"/api/superadmin/companies/{company_id}/plan", json=body, headers=owner)
+
+
+def company_with(client, owner, plan, days=None):
+    c = register(client, plan)
+    assert activate(client, owner, c["company_id"], "start").status_code == 200
+    if plan != "start":
+        assert activate(client, owner, c["company_id"], plan, days).status_code == 200
+    return c
+
+
+def expire(company_id):
+    """Simula o fim dos 30 dias (ontem)."""
+    import asyncio
+    past = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    loop = asyncio.get_event_loop_policy().new_event_loop()
+    loop.run_until_complete(server.raw_db.companies.update_one(
+        {"id": company_id}, {"$set": {"subscription.current_period_end": past}}))
+    loop.close()
+
+
+# endpoint de IA → (módulo exigido, função que faz o pedido)
+def _post_file(client, url, name, data, mime, headers):
+    return client.post(url, files={"file": (name, io.BytesIO(data), mime)}, headers=headers)
+
+
+AI_CALLS = {
+    "contabilista_ia": lambda c, h: c.post("/api/contabilista/chat", json={"session_id": "s1", "message": "Qual a taxa de IVA?"}, headers=h),
+    "despesas_ia": lambda c, h: _post_file(c, "/api/expenses/extract", "f.png", PNG, "image/png", h),
+    "faturas_ia": lambda c, h: _post_file(c, "/api/invoices/extract", "f.png", PNG, "image/png", h),
+    "orcamentos_ia": lambda c, h: c.post("/api/price-lookup", json={"item_name": "Cabo 3x2.5"}, headers=h),
+    "cfo_ia": lambda c, h: c.post("/api/cfo-virtual/analyze", json={"foco_extra": ""}, headers=h),
+    "analise_bancaria_ia": lambda c, h: _post_file(c, "/api/bank-analysis/upload", "e.pdf", PDF, "application/pdf", h),
+    "importacao_propostas_ia": lambda c, h: _post_file(c, "/api/proposal-import/extract", "p.pdf", PDF, "application/pdf", h),
+    "importacao_faturas_stock_ia": lambda c, h: _post_file(c, "/api/materials/import-invoice/extract", "f.png", PNG, "image/png", h),
+}
+EXTRA_AI_ROUTES = {
+    "despesas_ia": [lambda c, h: c.post("/api/expenses/ai-categorize", headers=h)],
+    "cfo_ia": [lambda c, h: c.post("/api/cfo-virtual/simulator", json={}, headers=h)],
+}
+
+
+def test_matrix_covers_exactly_the_eight_modules():
+    assert len(AI_MODULES) == 8
+    assert set(AI_MODULES) == set(AI_CALLS)
+    assert len(PRO_AI_MODULES) == 4 and len(COMPLETE_AI_MODULES) == 8
+    assert set(PRO_AI_MODULES) < set(COMPLETE_AI_MODULES)
+    assert set(PRO_AI_MODULES) == {"contabilista_ia", "despesas_ia", "faturas_ia", "orcamentos_ia"}
+    assert set(COMPLETE_ONLY_AI_MODULES) == {"cfo_ia", "analise_bancaria_ia", "importacao_propostas_ia", "importacao_faturas_stock_ia"}
+
+
+def test_entitlement_function_pure_rules():
+    now = datetime.now(timezone.utc)
+    soon = (now + timedelta(days=10)).isoformat()
+    past = (now - timedelta(seconds=1)).isoformat()
+    assert get_plan_entitlements(None)["ai_modules_allowed"] == []
+    assert get_plan_entitlements({"plan": "start", "status": "active"})["ai_modules_allowed"] == []
+    assert len(get_plan_entitlements({"plan": "pro", "status": "active", "current_period_end": soon})["ai_modules_allowed"]) == 4
+    assert len(get_plan_entitlements({"plan": "complete", "status": "active", "current_period_end": soon})["ai_modules_allowed"]) == 8
+    # sem data de fim ou expirado → nunca acesso pago
+    assert get_plan_entitlements({"plan": "complete", "status": "active"})["ai_modules_allowed"] == []
+    exp = get_plan_entitlements({"plan": "complete", "status": "active", "current_period_end": past})
+    assert exp["ai_modules_allowed"] == [] and exp["expired"] and exp["plan"] == "start" and exp["activated"]
+    # estados não ativos
+    assert get_plan_entitlements({"plan": "pro", "status": "past_due", "current_period_end": soon})["ai_modules_allowed"] == []
+    assert get_plan_entitlements({"plan": "pro", "status": "pending_plan", "current_period_end": soon})["ai_modules_allowed"] == []
+
+
+# ── Cadastro e Dashboard ──────────────────────────────────────────────────────
+def test_register_creates_admin_without_plan_and_dashboard_loads(client, owner):
+    c = register(client, "novo")
+    assert c["reg"]["role"] == "admin"
+    assert c["reg"]["company_has_plan"] is False          # sem plano pago/ativado ainda
+    assert c["reg"]["is_superadmin"] is False if "is_superadmin" in c["reg"] else True
+    me = client.get("/api/auth/me", headers=c["headers"]).json()
+    assert me["is_superadmin"] is False
+    r = client.get("/api/dashboard/overview", headers=c["headers"])
+    assert r.status_code == 200
+    body = r.json()
+    for k in ("highlights", "commercial", "operational", "stock", "hr", "recent_activity", "period"):
+        assert k in body
+    sub = client.get("/api/billing/subscription", headers=c["headers"]).json()
+    assert sub["entitlements"]["ai_modules_allowed"] == []
+    assert sub["subscription"]["activated"] is False
+
+
+def test_register_rejects_duplicate_and_reserved_emails(client):
+    c = register(client, "dup")
+    r = client.post("/api/auth/register", json={"name": "X", "email": c["email"], "password": "segredo123", "company_name": "Y"})
+    client.cookies.clear()
+    assert r.status_code == 400
+    for reserved in ("diego@obeliscoradical.pt", "admin@domos.pt", "owner@example.test"):
+        r = client.post("/api/auth/register", json={"name": "X", "email": reserved, "password": "segredo123", "company_name": "Y"})
+        assert r.status_code == 400, reserved
+
+
+# ── Start: zero IA, fluxos manuais intactos ───────────────────────────────────
+@pytest.mark.parametrize("module", sorted(AI_CALLS))
+def test_start_cannot_use_any_ai_module(client, owner, module):
+    c = company_with(client, owner, "start")
+    for call in [AI_CALLS[module], *EXTRA_AI_ROUTES.get(module, [])]:
+        before = LLMSpy.calls
+        r = call(client, c["headers"])
+        assert r.status_code == 403, (module, r.status_code, r.text)
+        assert r.headers.get("X-Domus-Locked-Module") == module
+        assert LLMSpy.calls == before == 0
+
+
+def test_unactivated_company_cannot_use_ai_either(client, owner):
+    c = register(client, "pend")
+    for module, call in AI_CALLS.items():
+        assert call(client, c["headers"]).status_code == 403, module
+    assert LLMSpy.calls == 0
+
+
+def test_start_manual_flows_keep_working(client, owner):
+    c = company_with(client, owner, "start")
+    h = c["headers"]
+    assert client.get("/api/dashboard/overview", headers=h).status_code == 200
+    assert client.get("/api/materials", headers=h).status_code == 200
+    assert client.get("/api/budgets", headers=h).status_code == 200
+    r = client.post("/api/budgets", json={"title": "Orçamento manual", "client_name": "Cliente Fictício",
+                    "items": [{"category": "Cabos", "name": "Cabo", "unit": "m", "quantity": 10, "unit_cost": 1.5, "margin": 0.6}]}, headers=h)
+    assert r.status_code == 200, r.text
+    bid = r.json()["id"]
+    assert client.get(f"/api/budgets/{bid}", headers=h).status_code == 200
+    r = client.post("/api/calculate-budget", json={"title": "Calc", "client_name": "C", "items": []}, headers=h)
+    assert r.status_code in (200, 422), r.text   # cálculo manual não é bloqueado (nunca 403)
+    assert client.get("/api/expenses", headers=h).status_code == 200
+    r = client.post("/api/expenses", json={"supplier": "Fornecedor Fictício", "amount": 10, "date": "2026-12-01",
+                    "category": "Material", "description": "manual"}, headers=h)
+    assert r.status_code != 403, r.text
+    assert client.get("/api/invoices", headers=h).status_code == 200
+    assert client.get("/api/contabilista/history/s1", headers=h).status_code != 403
+    assert client.get("/api/cfo-virtual/debts", headers=h).status_code == 200
+    assert client.get("/api/cfo-virtual/dashboard", headers=h).status_code == 200
+    assert LLMSpy.calls == 0
+
+
+def test_start_bank_manual_csv_works_without_ai(client, owner):
+    c = company_with(client, owner, "start")
+    csv = ("Data;Descrição;Montante\n2026-11-02;Pagamento Fornecedor Ficticio;-120,50\n"
+           "2026-11-05;Recebimento Cliente Ficticio;800,00\n").encode()
+    r = client.post("/api/bank-analysis/upload", files={"file": ("extrato.csv", io.BytesIO(csv), "text/csv")}, headers=c["headers"])
+    assert r.status_code != 403, r.text
+    assert LLMSpy.calls == 0     # categorização por regras, nunca IA no Start
+
+
+# ── Pro: 4 módulos ────────────────────────────────────────────────────────────
+def test_pro_allows_exactly_four_modules(client, owner):
+    c = company_with(client, owner, "pro")
+    ent = client.get("/api/billing/entitlements", headers=c["headers"]).json()
+    assert sorted(ent["ai_modules_allowed"]) == sorted(PRO_AI_MODULES) and ent["plan"] == "pro"
+    for module, call in AI_CALLS.items():
+        r = call(client, c["headers"])
+        if module in PRO_AI_MODULES:
+            assert r.status_code != 403, (module, r.status_code, r.text)
+        else:
+            assert r.status_code == 403, (module, r.status_code)
+    # extras de Complete continuam bloqueados
+    assert client.post("/api/cfo-virtual/simulator", json={}, headers=c["headers"]).status_code == 403
+
+
+def test_pro_ai_is_really_called_for_price_lookup_and_chat(client, owner):
+    c = company_with(client, owner, "pro")
+    r = client.post("/api/price-lookup", json={"item_name": "Tomada"}, headers=c["headers"])
+    assert r.status_code == 200 and LLMSpy.calls == 1
+    r = client.post("/api/contabilista/chat", json={"session_id": "s", "message": "Olá"}, headers=c["headers"])
+    assert r.status_code == 200 and LLMSpy.calls == 2
+
+
+# ── Complete: 8 módulos ───────────────────────────────────────────────────────
+def test_complete_allows_all_eight_modules(client, owner):
+    c = company_with(client, owner, "complete")
+    ent = client.get("/api/billing/entitlements", headers=c["headers"]).json()
+    assert sorted(ent["ai_modules_allowed"]) == sorted(COMPLETE_AI_MODULES) and len(ent["ai_modules_allowed"]) == 8
+    for module, call in AI_CALLS.items():
+        r = call(client, c["headers"])
+        assert r.status_code != 403, (module, r.status_code, r.text)
+    assert client.post("/api/cfo-virtual/simulator", json={}, headers=c["headers"]).status_code != 403
+    assert client.post("/api/expenses/ai-categorize", headers=c["headers"]).status_code != 403
+
+
+# ── Expiração (30 dias) ───────────────────────────────────────────────────────
+@pytest.mark.parametrize("plan", ["pro", "complete"])
+def test_expiry_returns_to_start_and_keeps_data(client, owner, plan):
+    c = company_with(client, owner, plan)
+    h = c["headers"]
+    r = client.post("/api/budgets", json={"title": "Orçamento antes de expirar", "client_name": "Cliente Fictício", "items": []}, headers=h)
+    assert r.status_code == 200
+    bid = r.json()["id"]
+    assert AI_CALLS["orcamentos_ia"](client, h).status_code == 200
+    expire(c["company_id"])
+    sub = client.get("/api/billing/subscription", headers=h).json()
+    assert sub["subscription"]["expired"] is True and sub["subscription"]["plan"] == "start"
+    assert sub["entitlements"]["ai_modules_allowed"] == []
+    calls_before = LLMSpy.calls
+    for module, call in AI_CALLS.items():
+        assert call(client, h).status_code == 403, module
+    assert LLMSpy.calls == calls_before                      # nenhuma chamada após expirar
+    # acesso Start e dados conservados
+    me = client.get("/api/auth/me", headers=h).json()
+    assert me["company_has_plan"] is True
+    assert client.get(f"/api/budgets/{bid}", headers=h).status_code == 200
+    assert client.get("/api/dashboard/overview", headers=h).status_code == 200
+    # a renovação manual (reativação) devolve os módulos
+    assert activate(client, owner, c["company_id"], plan).status_code == 200
+    assert AI_CALLS["orcamentos_ia"](client, h).status_code == 200
+
+
+def test_manual_renewal_extends_same_plan_and_switch_is_not_cumulative(client, owner):
+    c = company_with(client, owner, "pro")
+    first = client.get("/api/billing/subscription", headers=c["headers"]).json()["subscription"]["current_period_end"]
+    assert activate(client, owner, c["company_id"], "pro").status_code == 200
+    second = client.get("/api/billing/subscription", headers=c["headers"]).json()["subscription"]["current_period_end"]
+    assert datetime.fromisoformat(second) - datetime.fromisoformat(first) > timedelta(days=29)
+    # mudar para Complete: substitui (não soma): 8 módulos, ~30 dias a partir de agora
+    assert activate(client, owner, c["company_id"], "complete").status_code == 200
+    s = client.get("/api/billing/subscription", headers=c["headers"]).json()
+    assert s["subscription"]["plan"] == "complete" and s["subscription"]["days_left"] <= 30
+    assert s["subscription"]["auto_renew"] is False
+
+
+def test_activation_rules(client, owner):
+    c = register(client, "regras")
+    assert activate(client, owner, c["company_id"], "pro").status_code == 400      # exige Start
+    assert activate(client, owner, c["company_id"], "enterprise").status_code == 400
+    assert activate(client, owner, c["company_id"], "start").status_code == 200
+    assert activate(client, owner, c["company_id"], "pro", 400).status_code == 400  # teto de dias
+    assert activate(client, owner, c["company_id"], "pro", 0).status_code == 400
+    s = client.get("/api/billing/subscription", headers=c["headers"]).json()
+    assert s["subscription"]["plan"] == "start" and s["subscription"]["current_period_end"] is None
+    # reativar Start com Pro em vigor não o apaga
+    assert activate(client, owner, c["company_id"], "pro").status_code == 200
+    assert activate(client, owner, c["company_id"], "start").status_code == 200
+    assert client.get("/api/billing/subscription", headers=c["headers"]).json()["subscription"]["plan"] == "pro"
+
+
+# ── Sem Stripe / sem escalada pelo cliente ────────────────────────────────────
+def test_no_stripe_path_and_no_self_upgrade(client, owner):
+    c = company_with(client, owner, "start")
+    h = c["headers"]
+    assert client.post("/api/billing/create-checkout-session", json={"plan_id": "complete"}, headers=h).status_code == 503
+    assert client.post("/api/billing/webhook", json={"type": "checkout.session.completed", "data": {"object": {
+        "metadata": {"company_id": c["company_id"], "plan_id": "complete"}}}}).status_code == 410
+    for target in ("pro", "complete"):
+        assert client.post("/api/billing/downgrade", json={"target_plan": target}, headers=h).status_code == 403
+    assert client.put(f"/api/superadmin/companies/{c['company_id']}/plan", json={"plan": "complete"}, headers=h).status_code == 403
+    assert client.get("/api/billing/entitlements", headers=h).json()["plan"] == "start"
+    r = client.post("/api/billing/request-activation", json={"plan_id": "pro"}, headers=h)
+    assert r.status_code == 200
+    assert client.get("/api/billing/entitlements", headers=h).json()["plan"] == "start"   # pedido ≠ ativação
+    assert client.get("/api/billing/plans").json()["online_payments_enabled"] is False
+
+
+def test_downgrade_only_to_start_and_admin_only(client, owner):
+    c = company_with(client, owner, "complete")
+    assert client.post("/api/billing/downgrade", json={"target_plan": "start"}, headers=c["headers"]).status_code == 200
+    ent = client.get("/api/billing/entitlements", headers=c["headers"]).json()
+    assert ent["plan"] == "start" and ent["ai_modules_allowed"] == [] and ent["activated"]
+    # utilizador não-admin da empresa não pode alterar o plano
+    r = client.post("/api/users", json={"email": f"cons-{uuid.uuid4().hex[:5]}@example.test", "password": "segredo123", "name": "Consulta", "role": "consulta"}, headers=c["headers"])
+    assert r.status_code == 200, r.text
+
+
+# ── Permissões administrativas ────────────────────────────────────────────────
+ADMIN_ONLY_SUPER = [
+    ("get", "/api/superadmin/metrics"), ("get", "/api/superadmin/companies"),
+    ("get", "/api/superadmin/users"), ("get", "/api/superadmin/ai-costs"),
+]
+
+
+@pytest.mark.parametrize("email_hint", ["admin", "obelisco", "domos", "diego"])
+def test_admin_like_email_does_not_grant_superadmin(client, owner, email_hint):
+    """Regressão: o antigo teste por substring do e-mail dava Super Admin a qualquer cadastro."""
+    email = f"{email_hint}.fake-{uuid.uuid4().hex[:5]}@example.test"
+    r = client.post("/api/auth/register", json={"name": "Impostor", "email": email, "password": "segredo123", "company_name": "Impostora Lda"})
+    assert r.status_code == 200
+    client.cookies.clear()
+    h = _auth(r.json()["access_token"])
+    assert r.json()["role"] == "admin"
+    assert client.get("/api/auth/me", headers=h).json()["is_superadmin"] is False
+    for method, url in ADMIN_ONLY_SUPER:
+        assert getattr(client, method)(url, headers=h).status_code == 403, url
+    other = register(client, "alvo")
+    assert activate(client, owner, other["company_id"], "start").status_code == 200
+    assert client.put(f"/api/superadmin/companies/{other['company_id']}/plan", json={"plan": "complete"}, headers=h).status_code == 403
+    assert client.post(f"/api/superadmin/companies/{other['company_id']}/reset-password", json={"new_password": "hack1234"}, headers=h).status_code == 403
+    assert client.put(f"/api/superadmin/companies/{other['company_id']}/status", json={"status": "suspended"}, headers=h).status_code == 403
+
+
+def test_superadmin_endpoints_need_auth_and_owner_works(client, owner):
+    for method, url in ADMIN_ONLY_SUPER:
+        assert getattr(client, method)(url).status_code == 401
+        assert getattr(client, method)(url, headers=owner).status_code == 200
+    users = client.get("/api/superadmin/users", headers=owner).json()
+    assert users["total"] >= 1
+
+
+def test_non_persisted_role_cannot_be_forged_via_user_api(client, owner):
+    c = register(client, "roles")
+    h = c["headers"]
+    r = client.post("/api/users", json={"email": f"x-{uuid.uuid4().hex[:5]}@example.test", "password": "segredo123",
+                    "name": "Forjado", "role": "superadmin"}, headers=h)
+    assert r.status_code == 400
+    r = client.post("/api/users", json={"email": f"y-{uuid.uuid4().hex[:5]}@example.test", "password": "segredo123",
+                    "name": "Consulta", "role": "consulta"}, headers=h)
+    assert r.status_code == 200
+    uid = r.json()["id"]
+    # utilizador de consulta não gere utilizadores nem pede ativação
+    login = client.post("/api/auth/login", json={"email": r.json()["email"], "password": "segredo123"})
+    assert login.status_code == 200
+    client.cookies.clear()
+    ch = _auth(login.json()["access_token"])
+    assert client.get("/api/users", headers=ch).status_code == 403
+    assert client.post("/api/billing/request-activation", json={"plan_id": "pro"}, headers=ch).status_code == 403
+    assert client.post("/api/billing/downgrade", json={"target_plan": "start"}, headers=ch).status_code == 403
+    assert client.put(f"/api/users/{uid}", json={"role": "admin"}, headers=ch).status_code == 403
+    # um admin de empresa não pode editar utilizadores de outra empresa
+    other = register(client, "outra")
+    assert client.put(f"/api/users/{uid}", json={"name": "Hack"}, headers=other["headers"]).status_code == 404
+    assert client.delete(f"/api/users/{uid}", headers=other["headers"]).status_code == 404
+
+
+def test_tenant_isolation_of_plan(client, owner):
+    a = company_with(client, owner, "complete")
+    b = company_with(client, owner, "start")
+    assert client.get("/api/billing/entitlements", headers=a["headers"]).json()["plan"] == "complete"
+    assert client.get("/api/billing/entitlements", headers=b["headers"]).json()["plan"] == "start"
+    assert AI_CALLS["orcamentos_ia"](client, b["headers"]).status_code == 403
+    assert AI_CALLS["orcamentos_ia"](client, a["headers"]).status_code == 200
+
+
+def test_unauthenticated_ai_calls_rejected(client):
+    for module, call in AI_CALLS.items():
+        assert call(client, {}).status_code == 401, module
+    assert LLMSpy.calls == 0
+
+
+def test_suspended_company_loses_ai(client, owner):
+    c = company_with(client, owner, "complete")
+    assert client.put(f"/api/superadmin/companies/{c['company_id']}/status", json={"status": "suspended"}, headers=owner).status_code == 200
+    assert AI_CALLS["orcamentos_ia"](client, c["headers"]).status_code == 403

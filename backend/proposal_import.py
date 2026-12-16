@@ -17,6 +17,7 @@ import uuid
 import logging
 
 from emergentintegrations.llm.chat import LlmChat, UserMessage, FileContentWithMimeType
+from ai_gate import require_ai_module
 
 logger = logging.getLogger(__name__)
 
@@ -177,6 +178,7 @@ def create_proposal_import_router(get_current_user):
     @proposal_import_router.post("/extract")
     async def extract_proposal_pdf(file: UploadFile = File(...), user=Depends(get_current_user)):
         """Faz upload de PDF e devolve JSON estruturado extraído. NÃO grava nada."""
+        await require_ai_module(user, "importacao_propostas_ia")
         filename = file.filename or "proposta.pdf"
         ext = Path(filename).suffix.lower()
         if ext != ".pdf":

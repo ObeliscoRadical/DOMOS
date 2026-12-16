@@ -59,14 +59,13 @@ export default function LoginPage() {
     setLoading(true);
     try {
       const user = await login(loginForm.email, loginForm.password);
-      const emailLower = (loginForm.email || '').toLowerCase();
-      const isSuper = user?.is_superadmin || user?.role === 'superadmin' || (user?.role === 'admin' && (emailLower.includes('admin') || emailLower.includes('obelisco') || emailLower.includes('domos') || emailLower.includes('diego')));
+      const isSuper = user?.is_superadmin === true || user?.role === 'superadmin';
       if (isSuper) {
         navigate('/superadmin', { replace: true });
       } else if (user?.__kind === 'tech') {
         navigate('/tech', { replace: true });
       } else {
-        const hasPlan = user?.company_has_plan === true || user?.company_subscription?.status === 'active' || user?.company_subscription?.status === 'trialing' || Boolean(user?.company_subscription?.plan);
+        const hasPlan = user?.company_has_plan === true;
         if (!hasPlan) {
           navigate('/planos?required=true', { replace: true });
         } else {

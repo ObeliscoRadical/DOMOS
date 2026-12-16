@@ -1,20 +1,19 @@
 """
-Testes de Faturação & Assinaturas Stripe (DOMOS SaaS)
+Modelo comercial Domus: Start 15,90 € (uma vez) · Pro 14,90 € / 30 dias · Complete 29,90 € / 30 dias.
+Sem renovação automática. (Testes unitários, sem rede nem Stripe.)
 """
-import pytest
-from fastapi.testclient import TestClient
+from billing import public_plans
+from entitlements import PLANS_METADATA
 
 
 def test_billing_plans_structure():
-    from billing import PLANS
-    assert "starter" in PLANS
-    assert "pro" in PLANS
-    assert "enterprise" in PLANS
-
-    assert PLANS["starter"]["price_monthly"] == 29.0
-    assert PLANS["pro"]["price_monthly"] == 79.0
-    assert PLANS["enterprise"]["price_monthly"] == 199.0
-
-    assert PLANS["starter"]["limits"]["max_users"] == 2
-    assert PLANS["pro"]["limits"]["max_users"] == 10
-    assert PLANS["enterprise"]["limits"]["max_users"] == 9999
+    plans = {p["id"]: p for p in public_plans()}
+    assert list(plans) == ["start", "pro", "complete"]
+    assert plans["start"]["price"] == 15.90 and plans["start"]["billing"] == "one_time"
+    assert plans["pro"]["price"] == 14.90 and plans["pro"]["duration_days"] == 30
+    assert plans["complete"]["price"] == 29.90 and plans["complete"]["duration_days"] == 30
+    assert all(p["auto_renew"] is False for p in plans.values())
+    assert plans["start"]["ai_modules_count"] == 0
+    assert plans["pro"]["ai_modules_count"] == 4
+    assert plans["complete"]["ai_modules_count"] == 8
+    assert PLANS_METADATA["start"]["ai_modules"] == []

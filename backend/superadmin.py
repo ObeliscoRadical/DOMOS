@@ -16,35 +16,51 @@ logger = logging.getLogger(__name__)
 
 superadmin_router = APIRouter(prefix="/api/superadmin", tags=["superadmin"])
 
-SUPERADMIN_EMAILS = {
-    "admin@domos.pt",
-    "admin@obelisco.pt",
-    "diego@obeliscoradical.pt",
-    os.environ.get("ADMIN_EMAIL", "").lower().strip(),
-}
+# E-mails reservados: nunca podem ser usados no cadastro self-service e só são promovidos a
+# Super Admin por migração de arranque, sobre contas JÁ existentes (ver ``bootstrap_superadmins``).
+_LEGACY_SUPERADMIN_EMAILS = ("admin@domos.pt", "admin@obelisco.pt", "diego@obeliscoradical.pt")
+
+
+def reserved_superadmin_emails() -> set:
+    emails = {e.lower().strip() for e in _LEGACY_SUPERADMIN_EMAILS}
+    emails.add(os.environ.get("ADMIN_EMAIL", "").lower().strip())
+    for e in os.environ.get("SUPERADMIN_EMAILS", "").split(","):
+        emails.add(e.lower().strip())
+    emails.discard("")
+    return emails
 
 
 def is_superadmin_user(user: Dict[str, Any]) -> bool:
-    """Verifica se o utilizador tem privilégios de Super Admin / Master."""
+    """
+    Super Admin = privilégio PERSISTIDO na base de dados (``is_superadmin: true``) ou papel
+    reservado (``superadmin``/``master``/``founder``), que nenhuma API pública consegue atribuir.
+    Nunca se deduz do endereço de e-mail nem do nome.
+    """
     if not user:
         return False
     if user.get("is_superadmin") is True:
         return True
-    if user.get("role") in ("superadmin", "master", "founder"):
-        return True
-    email = (user.get("email") or "").lower().strip()
-    if email in SUPERADMIN_EMAILS and bool(email):
-        return True
-    if user.get("role") == "admin" and any(k in email for k in ("admin", "obelisco", "domos", "diego")):
-        return True
-    return False
+    return user.get("role") in ("superadmin", "master", "founder")
+
+
+async def bootstrap_superadmins(raw_db) -> int:
+    """
+    Persiste ``is_superadmin`` em contas administradoras JÁ existentes com e-mail reservado
+    (necessário para quem já era Super Admin pela regra antiga). Não cria contas.
+    """
+    count = 0
+    for email in reserved_superadmin_emails():
+        res = await raw_db.users.update_one(
+            {"email": email, "role": "admin", "is_superadmin": {"$ne": True}},
+            {"$set": {"is_superadmin": True}},
+        )
+        count += res.modified_count
+    return count
 
 
 class PlanOverrideInput(BaseModel):
-    plan: str  # "starter" | "pro" | "enterprise"
-    status: str = "active"  # "active" | "trialing" | "canceled" | "past_due"
-    interval: str = "month"  # "month" | "year"
-    days_valid: Optional[int] = None  # None = vitalício / indefinido
+    plan: str  # "start" | "pro" | "complete"
+    days: Optional[int] = None  # Pro/Complete: 1..31 (por omissão 30). Ignorado no Start.
 
 
 class CompanyStatusInput(BaseModel):
@@ -69,32 +85,23 @@ def create_superadmin_router(db, get_current_user, raw_db):
         companies_cursor = raw_db.companies.find({}, {"_id": 0})
         companies = await companies_cursor.to_list(1000)
 
+        from entitlements import resolve_effective_plan
         total_companies = len(companies)
-        plans_distribution = {"starter": 0, "pro": 0, "enterprise": 0, "trial": 0, "outros": 0}
-        total_mrr = 0.0
+        plans_distribution = {"start": 0, "pro": 0, "complete": 0, "pendente": 0, "expirado": 0}
+        total_mrr = 0.0  # receita de períodos de 30 dias em vigor (Pro 14,90 / Complete 29,90)
+        period_price = {"pro": 14.90, "complete": 29.90}
 
         for comp in companies:
-            sub = comp.get("subscription") or {}
-            plan_id = sub.get("plan", "starter")
-            status = sub.get("status", "active")
-
-            if status == "trialing":
-                plans_distribution["trial"] = plans_distribution.get("trial", 0) + 1
-            elif plan_id in plans_distribution:
-                plans_distribution[plan_id] += 1
+            eff = resolve_effective_plan(comp.get("subscription"))
+            if not eff["activated"]:
+                plans_distribution["pendente"] += 1
+            elif eff["expired"]:
+                plans_distribution["expirado"] += 1
             else:
-                plans_distribution["outros"] = plans_distribution.get("outros", 0) + 1
+                plans_distribution[eff["plan"]] += 1
+                total_mrr += period_price.get(eff["plan"], 0.0)
 
-            # Cálculo de MRR para empresas ativas
-            if status in ("active", "trialing"):
-                if plan_id == "starter":
-                    total_mrr += 29.0
-                elif plan_id == "pro":
-                    total_mrr += 79.0
-                elif plan_id == "enterprise":
-                    total_mrr += 199.0
-
-        total_arr = total_mrr * 12
+        total_arr = total_mrr * 12  # indicativo (renovação manual, sem recorrência garantida)
 
         # Contagens globais na plataforma
         total_users = await raw_db.users.count_documents({})
@@ -149,7 +156,7 @@ def create_superadmin_router(db, get_current_user, raw_db):
             comp_data = {
                 **comp,
                 "owner": owner or {"name": "Sem responsável", "email": comp.get("email") or "—"},
-                "subscription": comp.get("subscription") or {"plan": "starter", "status": "active", "interval": "month"},
+                "subscription": comp.get("subscription") or {"plan": None, "status": "pending_plan"},
                 "stats": {
                     "users_count": users_count,
                     "works_count": works_count,
@@ -172,32 +179,62 @@ def create_superadmin_router(db, get_current_user, raw_db):
         return {"companies": results, "total": len(results)}
 
     @superadmin_router.put("/companies/{company_id}/plan")
-    async def override_company_plan(company_id: str, input: PlanOverrideInput, user=Depends(require_superadmin)):
-        """Permite ao Super Admin definir ou alterar manualmente o plano de qualquer empresa."""
+    async def activate_company_plan(company_id: str, input: PlanOverrideInput, user=Depends(require_superadmin)):
+        """
+        ÚNICO caminho de ativação de planos (administrativo, sem Stripe e sem cobrança).
+
+          • start    → ativa o Domus Start (pagamento único, sem expiração). Idempotente.
+          • pro / complete → período de 30 dias (ou ``days`` entre 1 e 31), renovação MANUAL: repetir a
+            ativação do mesmo plano ainda válido prolonga a partir do fim atual; mudar de plano começa
+            um período novo (Pro e Complete são alternativas ao Start, não se acumulam).
+            Exige o Start já ativado.
+        """
+        from entitlements import (PLAN_ALIASES, PLAN_START, PLAN_PRO, PLAN_COMPLETE, PERIOD_DAYS,
+                                  MAX_ACTIVATION_DAYS, resolve_effective_plan)
+        key = (input.plan or "").lower().strip()
+        if key not in (PLAN_START, PLAN_PRO, PLAN_COMPLETE):
+            raise HTTPException(status_code=400, detail="Plano inválido. Use: start, pro ou complete")
         company = await raw_db.companies.find_one({"id": company_id})
         if not company:
             raise HTTPException(status_code=404, detail="Empresa não encontrada")
 
-        period_end = None
-        if input.days_valid:
-            period_end = (datetime.now(timezone.utc) + timedelta(days=input.days_valid)).isoformat()
+        now = datetime.now(timezone.utc)
+        sub = dict(company.get("subscription") or {})
+        eff = resolve_effective_plan(sub, now)
+
+        if key == PLAN_START:
+            if not eff["activated"]:
+                sub.update({"plan": PLAN_START, "status": "active", "current_period_end": None,
+                            "start_activated_at": now.isoformat()})
+            # já ativado (incl. Pro/Complete em vigor): nada a alterar
         else:
-            period_end = (datetime.now(timezone.utc) + timedelta(days=3650)).isoformat()  # 10 anos (vitalício)
+            if not eff["activated"]:
+                raise HTTPException(status_code=400, detail="Ative primeiro o Domus Start desta empresa (pagamento único).")
+            days = input.days if input.days is not None else PERIOD_DAYS
+            if days < 1 or days > MAX_ACTIVATION_DAYS:
+                raise HTTPException(status_code=400, detail=f"Duração inválida (1 a {MAX_ACTIVATION_DAYS} dias)")
+            base = now
+            if eff["stored_plan"] == key and not eff["expired"] and eff["period_end"]:
+                base = max(now, datetime.fromisoformat(eff["period_end"]))
+            sub.update({"plan": key, "status": "active",
+                        "current_period_end": (base + timedelta(days=days)).isoformat()})
 
-        new_sub = {
-            **(company.get("subscription") or {}),
-            "plan": input.plan,
-            "status": input.status,
-            "interval": input.interval,
-            "current_period_end": period_end,
-            "is_manual_override": True,
-            "manual_override_by": user.get("email"),
-            "updated_at": datetime.now(timezone.utc).isoformat(),
-        }
-
-        await raw_db.companies.update_one({"id": company_id}, {"$set": {"subscription": new_sub}})
-        logger.info("SuperAdmin %s changed plan for company %s to %s", user.get("email"), company_id, input.plan)
-        return {"success": True, "subscription": new_sub, "message": f"Plano alterado para {input.plan.upper()} com sucesso"}
+        sub.update({
+            "interval": "30d" if key != PLAN_START else "one_time",
+            "auto_renew": False,
+            "activated_by": user.get("email"),
+            "updated_at": now.isoformat(),
+            "activation_requested_at": None,
+            "activation_requested_plan": None,
+        })
+        await raw_db.companies.update_one({"id": company_id}, {"$set": {"subscription": sub, "status": "active"}})
+        await raw_db.plan_activations.insert_one({
+            "company_id": company_id, "plan": key, "days": input.days,
+            "by": user.get("email"), "at": now.isoformat(),
+            "period_end": sub.get("current_period_end"),
+        })
+        logger.info("SuperAdmin %s ativou plano %s para a empresa %s", user.get("email"), key, company_id)
+        return {"success": True, "subscription": sub, "message": f"Plano {key.upper()} ativado (sem cobrança, renovação manual)"}
 
     @superadmin_router.put("/companies/{company_id}/status")
     async def set_company_status(company_id: str, input: CompanyStatusInput, user=Depends(require_superadmin)):
@@ -259,6 +296,7 @@ def create_superadmin_router(db, get_current_user, raw_db):
                 "company_name": comp.get("name") if comp else "—",
                 "created_at": u.get("created_at"),
             })
+        return {"users": formatted, "total": len(formatted)}
 
     @superadmin_router.get("/ai-costs")
     async def get_ai_costs_analytics(user=Depends(require_superadmin)):
@@ -274,13 +312,14 @@ def create_superadmin_router(db, get_current_user, raw_db):
         logs = await logs_cursor.to_list(2000)
 
         # Mapeamento de planos para preços mensais
-        plan_prices = {"starter": 29.0, "pro": 79.0, "enterprise": 199.0}
+        plan_prices = {"start": 0.0, "pro": 14.90, "complete": 29.90}
 
         company_stats = {}
         for c in companies:
             cid = c.get("id")
-            plan = (c.get("subscription") or {}).get("plan", "starter")
-            price = plan_prices.get(plan, 29.0)
+            from entitlements import resolve_effective_plan as _eff
+            plan = _eff(c.get("subscription"))["plan"]
+            price = plan_prices.get(plan, 0.0)
             company_stats[cid] = {
                 "company_id": cid,
                 "company_name": c.get("name", "Sem Nome"),

@@ -1,5 +1,5 @@
 import { Lock, Sparkles, ArrowRight } from 'lucide-react';
-import { useEntitlements } from '../../contexts/EntitlementsContext';
+import { useEntitlements, PRO_PRICE, COMPLETE_PRICE } from '../../contexts/EntitlementsContext';
 import { Button } from '@/components/ui/button';
 
 export function LockedFeatureCard({
@@ -12,8 +12,8 @@ export function LockedFeatureCard({
   const { requireFeature, entitlements } = useEntitlements();
   const detail = entitlements?.features_details?.[featureKey] || {};
   const isComplete = detail?.min_plan === 'complete';
-  const planName = isComplete ? 'DOMOS Complete' : 'DOMOS Pro';
-  const planPrice = isComplete ? '€59,90' : '€29,90';
+  const planName = isComplete ? 'Domus Complete' : 'Domus Pro';
+  const planPrice = isComplete ? COMPLETE_PRICE : PRO_PRICE;
 
   const handleClick = () => {
     requireFeature(featureKey, title, description);
@@ -21,6 +21,7 @@ export function LockedFeatureCard({
 
   return (
     <div
+      data-testid={`locked-${featureKey}`}
       onClick={handleClick}
       className={`group relative overflow-hidden rounded-3xl border border-dashed border-yellow-400/30 bg-zinc-900/40 p-6 sm:p-8 transition-all hover:border-yellow-400/60 hover:bg-zinc-900/70 cursor-pointer shadow-[0_10px_30px_rgba(0,0,0,0.3)] ${className}`}
     >
@@ -41,7 +42,7 @@ export function LockedFeatureCard({
               </span>
             </div>
             <p className="text-xs text-zinc-400 mt-0.5">
-              {description || detail?.description || 'Recurso disponível em planos superiores.'}
+              {description || detail?.description || 'Módulo de IA não incluído no seu plano atual.'}
             </p>
           </div>
         </div>
@@ -52,7 +53,7 @@ export function LockedFeatureCard({
           className="shrink-0 h-10 px-4 rounded-xl bg-yellow-400/10 hover:bg-yellow-400 text-yellow-400 hover:text-zinc-950 border border-yellow-400/30 font-bold text-xs transition flex items-center gap-1.5"
         >
           <Sparkles size={14} />
-          Desbloquear ({planPrice}/mês)
+          Ver {planName} ({planPrice} / 30 dias)
         </Button>
       </div>
 

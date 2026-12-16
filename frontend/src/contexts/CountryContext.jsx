@@ -77,10 +77,15 @@ export function CountryProvider({ children }) {
 
   const formatCurrency = (amount, options = {}) => {
     const val = Number(amount) || 0;
+    // Intl lança RangeError se minimumFractionDigits > maximumFractionDigits (ex.: max 0 com min 2 por omissão),
+    // o que deixava o Dashboard em branco. Garantimos sempre min <= max.
+    const max = options.maximumFractionDigits ?? 2;
+    const min = Math.min(options.minimumFractionDigits ?? 2, max);
+    const fmt = { ...options, minimumFractionDigits: min, maximumFractionDigits: max };
     if (country === 'BR') {
-      return `R$ ${val.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2, ...options })}`;
+      return `R$ ${val.toLocaleString('pt-BR', fmt)}`;
     }
-    return `${val.toLocaleString('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2, ...options })} €`;
+    return `${val.toLocaleString('pt-PT', fmt)} €`;
   };
 
   const currencySymbol = country === 'BR' ? 'R$' : '€';

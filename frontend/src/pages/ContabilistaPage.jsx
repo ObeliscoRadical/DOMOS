@@ -9,6 +9,8 @@ import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
 import { BrainCircuit, UserPlus, ArrowLeftRight, Users, TrendingUp, Scale, Building2, Send, Sparkles, Info, MessageSquare, RefreshCw, HandCoins } from 'lucide-react';
 import { toast } from 'sonner';
+import { useEntitlements } from '../contexts/EntitlementsContext';
+import { LockedFeatureCard } from '../components/monetization/LockedFeatureCard';
 import {
   simulaContratacao, brutoParaLiquido, liquidoParaBruto, clteVsIndependente,
   calcIRC, calcIndemnizacao, calcAumento, RMMG_2026, MINIMO_EXISTENCIA,
@@ -412,6 +414,23 @@ function IndemnizacaoCalc() {
 // TAB 5 — Chat IA Contabilista
 // =====================================================
 function ChatContabilista() {
+  const { canAccess } = useEntitlements();
+  if (!canAccess('contabilista_ia')) {
+    return (
+      <div className="max-w-4xl mx-auto">
+        <LockedFeatureCard
+          featureKey="contabilista_ia"
+          title="Contabilista IA"
+          description="Assistente de IA para dúvidas fiscais e contabilísticas de Portugal. Os simuladores fiscais nos outros separadores continuam disponíveis."
+          benefits={['Respostas sobre IRS, IRC, IVA e TSU', 'Baseado nas regras fiscais de Portugal', 'Confirme sempre com o seu TOC']}
+        />
+      </div>
+    );
+  }
+  return <ChatContabilistaInner />;
+}
+
+function ChatContabilistaInner() {
   const [messages, setMessages] = useState([
     { role: 'assistant', content: 'Olá! Sou o seu Contabilista IA. Posso responder a dúvidas sobre IRS, IRC, IVA, contratação, deduções, TSU, indemnizações e outras questões fiscais portuguesas. Pergunte-me o que precisar.' }
   ]);
