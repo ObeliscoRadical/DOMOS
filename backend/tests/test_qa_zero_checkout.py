@@ -175,6 +175,7 @@ def test_happy_path_live_zero_start_activates_only_after_signed_verified_webhook
     kw = qa_on[-1]
     assert kw["mode"] == "payment" and kw["line_items"][0]["price_data"]["unit_amount"] == 1590
     assert kw["line_items"][0]["price_data"]["currency"] == "eur"
+    assert kw["adaptive_pricing"] == {"enabled": False}
     assert "customer_email" not in kw and "customer" not in kw and "payment_intent_data" not in kw    # sem pedir e-mail
     assert kw["metadata"]["qa_zero"] == "true" and kw["metadata"]["plan"] == "start" and kw["metadata"]["company_id"] == cid
     coupon = kw["discounts"][0]["coupon"]

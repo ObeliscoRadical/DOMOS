@@ -681,6 +681,7 @@ def test_start_only_checkout_keeps_extras_and_aliases_out(client, owner, stripe_
         r = client.post(checkout, json={"plan_id": alias}, headers=new["headers"])
         assert r.status_code == 200, r.text
     assert len(stripe_on) == 1
+    assert stripe_on[0]["adaptive_pricing"] == {"enabled": False}
     assert stripe_on[0]["line_items"][0]["price_data"]["unit_amount"] == 1590
     assert client.post(checkout, json={"plan_id": "unexpected"}, headers=new["headers"]).status_code == 400
     assert client.post(checkout, json={"plan_id": "start"}, headers=active["headers"]).status_code == 400

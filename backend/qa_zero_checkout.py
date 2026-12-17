@@ -495,6 +495,7 @@ def create_qa_zero_routers(db, get_current_user, stripe):
         meta = {"company_id": cid, "plan": PLAN_START, "attempt_id": attempt_id, "qa_zero": "true", "qa_token": h[:12]}
         params = {
             "mode": "payment",
+            "adaptive_pricing": {"enabled": False},  # keep checkout in the catalog currency (EUR)
             "client_reference_id": cid,
             "line_items": [{"quantity": 1, "price_data": {"currency": "eur", "unit_amount": START_CENTS,
                                                           "product_data": {"name": PLANS_METADATA[PLAN_START]["name"]}}}],

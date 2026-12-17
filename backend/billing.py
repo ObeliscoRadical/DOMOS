@@ -231,6 +231,7 @@ def create_billing_router(db, get_current_user):
         attempt_id = lock["attempt_id"]
         params = {
             "mode": "payment",
+            "adaptive_pricing": {"enabled": False},  # keep checkout in the catalog currency (EUR)
             "client_reference_id": company["id"],
             "customer_email": user.get("email"),
             "line_items": [{"quantity": 1, "price_data": {
