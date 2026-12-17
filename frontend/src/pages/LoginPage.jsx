@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { useBranding } from '../contexts/BrandingContext';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { takeCheckoutReturn } from '../lib/checkoutReturn';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -24,9 +24,11 @@ const formatApiError = (err) => {
 
 export default function LoginPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { login, register } = useAuth();
   const { branding } = useBranding();
-  const [mode, setMode] = useState('login');
+  const [mode, setMode] = useState(searchParams.get('modo') === 'registo' ? 'register' : 'login');   // /login?modo=registo abre o registo
+  const fromDemo = searchParams.get('origem') === 'demo';
   const [loginForm, setLoginForm] = useState({ email: '', password: '' });
   const [registerForm, setRegisterForm] = useState({ name: '', email: '', password: '', companyName: '' });
   const [showLoginPass, setShowLoginPass] = useState(false);
@@ -210,6 +212,11 @@ export default function LoginPage() {
               </form>
             ) : (
               <form onSubmit={handleRegister} className="space-y-5" data-testid="register-form">
+                {fromDemo && (
+                  <p data-testid="register-from-demo-note" className="rounded-xl border border-zinc-700 bg-zinc-900/70 p-3 text-xs text-zinc-300">
+                    Está a criar uma conta nova. Os dados da demonstração não são transferidos. Depois do registo irá para os Planos da sua conta.
+                  </p>
+                )}
                 <div className="grid gap-5 sm:grid-cols-2">
                   <div>
                     <Label className="text-zinc-300 text-sm font-medium">Nome do responsável</Label>

@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useAuth } from '../contexts/AuthContext';
 import { Check, Sparkles, Lock, Loader2, CalendarClock, ShieldCheck, Info } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '../lib/api';
 import { useEntitlements } from '../contexts/EntitlementsContext';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+
+export const DEMO_PLANS_NOTICE = 'Esta conta é apenas de demonstração. Para aderir ao Domus, crie uma conta nova com o seu e-mail e escolha o plano pretendido. Os dados da demonstração não são transferidos.';
 
 // Funcionalidades do Start: todas existentes no código e que funcionam sem chamar IA.
 const START_FEATURES = [
@@ -43,6 +47,10 @@ function ModuleRow({ module, locked }) {
 
 export default function PlanosPage() {
   const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const { user, logout } = useAuth();
+  const isDemo = Boolean(user && user.is_demo);      // o servidor também recusa qualquer compra de uma demonstração
+  const [leaveOpen, setLeaveOpen] = useState(false);
   const { refreshEntitlements, trackEvent } = useEntitlements();
   const [plans, setPlans] = useState([]);
   const [subData, setSubData] = useState(null);
@@ -60,19 +68,20 @@ export default function PlanosPage() {
       setReconOn(Boolean(plansRes.data?.payments_reconciliation_enabled));
       setSubData(subRes.data);
       setPending(subRes.data?.pending_checkouts || []);
-      trackEvent('plan_viewed', subRes.data?.subscription?.plan, null);
+      if (!isDemo) trackEvent('plan_viewed', subRes.data?.subscription?.plan, null);
     } catch {
       toast.error('Não foi possível carregar os planos.');
     } finally {
       setLoading(false);
     }
-  }, [trackEvent]);
+  }, [trackEvent, isDemo]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
 
   // Regresso do Stripe: o webhook pode demorar alguns segundos a ativar o plano.
   const checkout = searchParams.get('checkout');
   useEffect(() => {
+    if (isDemo) return undefined;      // numa demonstração nunca se tratam regressos de pagamento
     if (checkout === 'cancel') {
       // regresso sem pagar: fecha a sessão no Stripe para que a nova tentativa seja limpa (se falhar, fica retomável)
       toast.info('Pagamento cancelado. Nada foi cobrado.');
@@ -89,22 +98,30 @@ export default function PlanosPage() {
       if (tries >= 10) clearInterval(t);
     }, 3000);
     return () => clearInterval(t);
-  }, [checkout]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [checkout, isDemo]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const sub = subData?.subscription || {};
   const activated = Boolean(sub.activated);
   const currentPlan = activated ? sub.plan : null;       // plano efetivo (Start após expirar)
-  const expired = Boolean(sub.expired);
+  const expired = Boolean(sub.expired) && !isDemo;
   const requestedPlan = sub.activation_requested_plan;
-  const required = searchParams.get('required') === 'true' && !activated;
+  const required = searchParams.get('required') === 'true' && !activated && !isDemo;
 
   const errText = (err, fallback) => {
     const d = err?.response?.data?.detail;
     return (d && typeof d === 'object' ? d.message : d) || fallback;
   };
 
+  // «Criar conta para aderir»: termina só a sessão deste dispositivo (a demonstração NÃO é revogada) e abre o registo.
+  const leaveToRegister = async () => {
+    setLeaveOpen(false);
+    await logout();
+    // a rota protegida redireciona para /login ao perder a sessão; o destino com registo é aplicado logo a seguir
+    setTimeout(() => navigate('/login?modo=registo&origem=demo', { replace: true }), 0);
+  };
+
   const requestActivation = async (planId) => {
-    if (busy) return;   // impede cliques/ações simultâneas: o servidor também retoma a mesma sessão
+    if (busy || isDemo) return;   // impede cliques/ações simultâneas: o servidor também retoma a mesma sessão
     setBusy(planId);
     try {
       if (payOn) {
@@ -228,6 +245,13 @@ export default function PlanosPage() {
   };
 
   const ctaFor = (plan) => {
+    if (isDemo) {
+      return (
+        <div data-testid={`demo-cta-${plan.id}`} className="rounded-xl border border-zinc-700 bg-zinc-800/60 py-3 text-center text-sm font-bold text-zinc-400" aria-disabled="true">
+          Indisponível na demonstração
+        </div>
+      );
+    }
     const isCurrent = currentPlan === plan.id && !expired;
     const isStartBase = plan.id === 'start';
     if (isCurrent && !isStartBase) {
@@ -288,6 +312,30 @@ export default function PlanosPage() {
 
   return (
     <div data-testid="planos-page" className="min-h-screen bg-zinc-950 p-4 sm:p-8 text-zinc-100 max-w-7xl mx-auto space-y-10">
+      {isDemo && (
+        <div data-testid="demo-plans-notice" role="alert" className="rounded-3xl border border-yellow-400/50 bg-yellow-400/10 p-5 text-center space-y-3">
+          <p data-testid="demo-plans-notice-text" className="text-sm font-semibold text-yellow-100">{DEMO_PLANS_NOTICE}</p>
+          <Button data-testid="demo-create-account" onClick={() => setLeaveOpen(true)} className="h-11 rounded-xl bg-yellow-400 px-6 font-black text-zinc-950 hover:bg-yellow-500">
+            Criar conta para aderir
+          </Button>
+        </div>
+      )}
+      <Dialog open={leaveOpen} onOpenChange={setLeaveOpen}>
+        <DialogContent data-testid="demo-leave-dialog" className="border-zinc-800 bg-zinc-900 text-zinc-100">
+          <DialogHeader>
+            <DialogTitle>Sair da demonstração para criar conta?</DialogTitle>
+            <DialogDescription className="text-zinc-400">
+              Vai terminar a sessão da demonstração neste dispositivo e abrir o registo de uma conta nova. A demonstração não é revogada: continua válida
+              até ao fim das 24 horas e pode voltar a entrar com as mesmas credenciais, se as tiver guardado. Os dados da demonstração não são
+              transferidos e nenhuma conta é criada automaticamente.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <Button data-testid="demo-leave-cancel" variant="outline" onClick={() => setLeaveOpen(false)} className="border-zinc-700 text-zinc-200">Ficar na demonstração</Button>
+            <Button data-testid="demo-leave-confirm" onClick={leaveToRegister} className="bg-yellow-400 font-black text-zinc-950 hover:bg-yellow-500">Sair e criar conta</Button>
+          </div>
+        </DialogContent>
+      </Dialog>
       {required && (
         <div data-testid="plan-required-banner" className="rounded-3xl border border-yellow-400/40 bg-yellow-400/5 p-5 text-center">
           <p className="text-xs font-black uppercase tracking-wider text-yellow-400">Conta criada</p>
@@ -408,8 +456,8 @@ export default function PlanosPage() {
       <div className="mx-auto max-w-3xl space-y-2 text-center text-xs text-zinc-500" data-testid="plans-footnotes">
         <p>O Pro e o Complete são alternativas adicionais ao Start: não se acumulam entre si. Pode escolher um deles por período de 30 dias.</p>
         <p>Ao fim dos 30 dias, mantém o acesso Start e todos os seus dados. A renovação é sempre manual.</p>
-        <p>{payOn ? 'O pagamento é feito em segurança no Stripe e o plano é ativado automaticamente. Não há renovação automática.' : 'Nesta versão não há pagamentos online: o pedido regista o seu interesse e a ativação é feita pela equipa Domus.'}</p>
-        {activated && currentPlan !== 'start' && !expired && (
+        <p>{isDemo ? 'Nesta demonstração não há compras nem pedidos de ativação.' : payOn ? 'O pagamento é feito em segurança no Stripe e o plano é ativado automaticamente. Não há renovação automática.' : 'Nesta versão não há pagamentos online: o pedido regista o seu interesse e a ativação é feita pela equipa Domus.'}</p>
+        {!isDemo && activated && currentPlan !== 'start' && !expired && (
           <p>
             <button data-testid="back-to-start" onClick={backToStart} disabled={busy === 'downgrade'} className="underline hover:text-zinc-300">
               Voltar ao Start

@@ -54,3 +54,17 @@ O modo real só liga com TODAS as condições (`backend/demo_ai.py`):
 4. Reserva atómica antes da chamada (por demonstração e global diária); o 429 não chama o fornecedor; a reserva não é devolvida se o
    fornecedor falhar. O custo é **estimado** (perfil versionado), nunca medido. Nenhuma outra integração externa é permitida.
 Testes: `tests/test_recovery_and_demo_ai.py`.
+
+## Demonstração e página Planos (sem adesão a partir da demo)
+- **Servidor** (`billing._refuse_demo`, primeira regra de cada rota, independente de `CHECKOUT_ENABLED`): `create-checkout-session`,
+  `request-activation`, `cancel-checkout`, `verify-checkout`, `downgrade` e `create-portal-session` respondem 403 `demo_no_purchase`;
+  `track` é ignorado (sem telemetria comercial). O Stripe nunca é contactado e o plano da demo não muda. O webhook e a ativação
+  administrativa já recusavam empresas de demonstração.
+- **Interface**: com `user.is_demo`, Planos mostra o aviso «Esta conta é apenas de demonstração. Para aderir ao Domus, crie uma conta
+  nova com o seu e-mail e escolha o plano pretendido. Os dados da demonstração não são transferidos.», troca todos os CTAs por
+  «Indisponível na demonstração», ignora `?checkout=` e `?required=`, e não faz nenhum POST de billing.
+- **«Criar conta para aderir»**: abre um diálogo com a consequência (sessão terminada neste dispositivo; a demo **não** é revogada e
+  continua válida até às 24 h; dados não transferidos; nenhuma conta criada automaticamente). Ao confirmar faz logout (só cookies/tokens
+  locais) e abre `/login?modo=registo&origem=demo` com o registo preselecionado e vazio; depois do registo normal vai a
+  `/planos?required=true` da conta nova. Nada é migrado nem enviado.
+- Testes: `backend/tests/test_demo_plans_block.py` (5) e `preview/e2e/demo-planos.js`.

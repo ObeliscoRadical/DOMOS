@@ -94,6 +94,13 @@ class DowngradeInput(BaseModel):
     reason: Optional[str] = None
 
 
+def _refuse_demo(user):
+    """Uma conta de demonstração nunca contrata, ativa, pede ativação, abre checkout nem altera plano: bloqueio do servidor,
+    antes de qualquer outra regra e independente de CHECKOUT_ENABLED."""
+    if (user or {}).get("is_demo"):
+        raise HTTPException(status_code=403, detail={"code": "demo_no_purchase", "message": "Uma demonstração não tem compras."})
+
+
 def create_billing_router(db, get_current_user):
 
     async def _log_event(company_id: str, user: dict, event_name: str, target_plan: str = None,
@@ -169,6 +176,8 @@ def create_billing_router(db, get_current_user):
 
     @billing_router.post("/track")
     async def track_event(input: TrackEventInput, user=Depends(get_current_user)):
+        if user.get("is_demo"):
+            return {"success": True, "ignored": True}      # sem telemetria comercial de demonstrações
         await _log_event(user.get("company_id"), user, input.event_name[:60], input.target_plan,
                          input.source_feature, input.metadata)
         return {"success": True}
@@ -176,6 +185,7 @@ def create_billing_router(db, get_current_user):
     @billing_router.post("/request-activation")
     async def request_activation(input: ActivationRequestInput, user=Depends(get_current_user)):
         """Regista (apenas) o pedido de ativação. Não cobra, não envia emails, não contacta ninguém."""
+        _refuse_demo(user)
         if user.get("role") != "admin":
             raise HTTPException(status_code=403, detail="Apenas o administrador da empresa pode pedir a ativação")
         plan_id = normalize_plan_name(input.plan_id)
@@ -203,6 +213,7 @@ def create_billing_router(db, get_current_user):
     @billing_router.post("/create-checkout-session")
     async def create_checkout_session(input: CheckoutInput, user=Depends(get_current_user)):
         """Cria um Checkout Stripe de pagamento único para Start, Pro ou Complete (30 dias)."""
+        _refuse_demo(user)
         if user.get("role") != "admin":
             raise HTTPException(status_code=403, detail="Apenas o administrador da empresa pode comprar um plano")
         if not new_checkouts_enabled():
@@ -296,6 +307,7 @@ def create_billing_router(db, get_current_user):
     @billing_router.post("/cancel-checkout")
     async def cancel_checkout(input: CancelCheckoutInput, user=Depends(get_current_user)):
         """Cancela a compra em aberto. Só liberta com PROVA positiva (o Stripe confirma a sessão expirada/fechada)."""
+        _refuse_demo(user)
         if user.get("role") != "admin":
             raise HTTPException(status_code=403, detail="Apenas o administrador da empresa pode cancelar uma compra")
         company, locks = await _locks_for(user, input.plan_id)
@@ -334,6 +346,7 @@ def create_billing_router(db, get_current_user):
         «Verificar de novo»: reconcilia a compra em aberto SEM abrir outra. Cada verificação fica em
         ``checkout_audit`` e em ``last_check``. Só prova positiva (sessão expirada/rejeição definitiva) a liberta.
         """
+        _refuse_demo(user)
         if user.get("role") != "admin":
             raise HTTPException(status_code=403, detail="Apenas o administrador da empresa pode verificar uma compra")
         if not payments_enabled():
@@ -353,6 +366,7 @@ def create_billing_router(db, get_current_user):
         Passa a empresa de Pro/Complete para Start. Só administrador da empresa; só para Start;
         nunca ativa nada (um upgrade por este caminho é impossível). Os dados são sempre conservados.
         """
+        _refuse_demo(user)
         if user.get("role") != "admin":
             raise HTTPException(status_code=403, detail="Apenas o administrador da empresa pode alterar o plano")
         if normalize_plan_name(input.target_plan) != PLAN_START:
@@ -478,6 +492,7 @@ def create_billing_router(db, get_current_user):
 
     @billing_router.post("/create-portal-session")
     async def create_portal_session(request: Request, user=Depends(get_current_user)):
+        _refuse_demo(user)
         return {"url": "/planos", "simulated": True,
                 "message": "Sem portal de pagamentos: a renovação é manual, feita pela equipa Domus."}
 
