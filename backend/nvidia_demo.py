@@ -18,18 +18,19 @@ Ativação (todas as condições, senão desligado e as demos recusam com 503):
     DEMO_AI_MAX_COST_EUR_PER_DEMO, DEMO_AI_GLOBAL_DAILY_CALLS).
 
 O modelo recebe SÓ TEXTO. PDFs têm o texto extraído localmente; imagens usam OCR local (binário ``tesseract``) se existir;
-PDFs digitalizados (sem texto) e imagens sem OCR local são RECUSADOS (falha fechada), nunca enviados em binário.
+PDFs digitalizados e imagens JPG/PNG passam por OCR local limitado (ocr_local.py: processo separado, memória/tempo/páginas/pixéis limitados);
+sem OCR instalado ou acima dos limites são RECUSADOS (falha fechada) com mensagem clara, nunca enviados em binário.
 """
 import asyncio
 import logging
 import os
 import re
-import shutil
-import subprocess
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
+
+import ocr_local
 
 logger = logging.getLogger("domos.nvidia_demo")
 
@@ -106,7 +107,7 @@ def status() -> Dict[str, Any]:
         missing.append("NVIDIA_DEMO_COST_BASIS")
     return {"requested": True, "ready": cfg is not None, "model": cfg["model"] if cfg else None,
             "cost_basis": cfg["basis"] if cfg else None, "missing_or_invalid": [] if cfg else (missing or ["tariff"]),
-            "ocr_local": ocr_available(), "input": "text_only"}
+            "ocr_local": ocr_local.available(), "input": "text_only"}
 
 
 def cost_eur(prompt_tokens: int, completion_tokens: int) -> Optional[float]:
@@ -121,7 +122,8 @@ def cost_eur(prompt_tokens: int, completion_tokens: int) -> Optional[float]:
 # ------------------------------------------------------------------ texto de documentos (local, sem binário para o modelo)
 
 def ocr_available() -> bool:
-    return shutil.which("tesseract") is not None
+    """OCR local de imagens disponível (tesseract + Pillow); o de PDF digitalizado exige também pypdfium2 (ver ocr_local.available)."""
+    return bool(ocr_local.available()["images"])
 
 
 def _pdf_text(path: str) -> str:
@@ -143,34 +145,24 @@ def _pdf_text(path: str) -> str:
         raise NvidiaError("Não foi possível ler o texto do PDF localmente.") from e
 
 
-def _ocr_image(path: str) -> str:
-    exe = shutil.which("tesseract")
-    if not exe:
-        raise NvidiaError("Imagem recusada: o modelo NVIDIA só recebe texto e não há OCR local neste servidor. Use um PDF com texto.")
-    try:
-        out = subprocess.run([exe, path, "stdout", "-l", "por+eng"], capture_output=True, timeout=40, check=False)
-    except Exception as e:
-        raise NvidiaError("O OCR local falhou ou excedeu o tempo.") from e
-    if out.returncode != 0:
-        raise NvidiaError("O OCR local falhou.")
-    return out.stdout.decode("utf-8", "replace").strip()
-
-
 def extract_document_text(path: str, mime_type: Optional[str]) -> Tuple[str, str]:
-    """(texto, origem) com origem ∈ {pdf_text, ocr_local}. Falha fechada: sem texto utilizável ⇒ NvidiaError."""
+    """(texto, origem) com origem ∈ {pdf_text, ocr_pdf, ocr_image}. Falha fechada: sem texto utilizável ⇒ NvidiaError.
+    PDF com camada de texto ⇒ texto; PDF digitalizado e imagens JPG/PNG ⇒ OCR local limitado (ocr_local), só texto sai daqui."""
     mime = (mime_type or "").lower()
     ext = os.path.splitext(path)[1].lower()
-    if mime == "application/pdf" or ext == ".pdf":
+    is_pdf = mime == "application/pdf" or ext == ".pdf"
+    is_image = mime in ("image/png", "image/jpeg", "image/jpg") or ext in (".png", ".jpg", ".jpeg")
+    if not (is_pdf or is_image):
+        raise NvidiaError("Formato de ficheiro não suportado no modo NVIDIA (só PDF, JPG ou PNG).")
+    if is_pdf:
         text = _pdf_text(path)
-        if len(text.strip()) < MIN_TEXT_CHARS_PER_DOC:
-            raise NvidiaError("PDF digitalizado (sem texto): o modelo NVIDIA só recebe texto e o OCR de PDFs digitalizados não está disponível. Use um PDF com texto.")
-        return text, "pdf_text"
-    if mime.startswith("image/") or ext in (".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff", ".bmp"):
-        text = _ocr_image(path)
-        if len(text.strip()) < MIN_TEXT_CHARS_PER_DOC:
-            raise NvidiaError("Não foi possível obter texto suficiente da imagem por OCR local.")
-        return text, "ocr_local"
-    raise NvidiaError("Formato de ficheiro não suportado no modo NVIDIA (só PDF com texto ou imagem com OCR local).")
+        if len(text.strip()) >= MIN_TEXT_CHARS_PER_DOC:
+            return text, "pdf_text"
+    try:
+        text, origin = ocr_local.ocr_file(path, mime_type)
+    except ocr_local.OcrError as e:
+        raise NvidiaError(str(e)) from None
+    return text, origin
 
 
 # ------------------------------------------------------------------ chamada ao fornecedor
@@ -256,7 +248,8 @@ async def build_user_text(text: str, file_contents: List[Any], file_cls) -> Tupl
         if isinstance(item, file_cls):
             doc, origin = await asyncio.to_thread(extract_document_text, item.file_path, item.mime_type)
             sources.append(origin)
-            chunks.append(f"\n\n[Texto extraído localmente do documento ({origin})]\n{doc}")
+            note = " — obtido por OCR local, pode conter erros de leitura" if origin.startswith("ocr") else ""
+            chunks.append(f"\n\n[Texto extraído localmente do documento ({origin}){note}]\n{doc}")
         else:
             raise NvidiaError("Conteúdo binário recusado no modo NVIDIA: o modelo só recebe texto.")
     return "".join(chunks), sources

@@ -1,6 +1,6 @@
 # IA real das demonstrações com NVIDIA (Nemotron 3 Ultra) — modo explícito, desligado por omissão
 
-Estado: **código na branch de revisão, testado só com fornecedor falso. Nenhuma chamada ao vivo foi feita, nenhum segredo foi pedido ou lido, `main`, Render, vendas e Stripe não foram tocados.**
+Estado: **código na branch de revisão, não publicado.** QA interno do Diego (iMac, a746f81) confirmou respostas NVIDIA reais em 7 módulos com PDFs de texto fictícios. **Âmbito: só avaliação interna** — os termos oficiais «Trial» da NVIDIA só permitem avaliação interna: **não ligar em produção nem a clientes/prospects**. Nenhum segredo foi pedido ou lido nesta sessão; `main`, Render, faturação e contas não foram tocados.
 
 ## O que é
 Um modo opcional da IA real das demonstrações (`backend/nvidia_demo.py`). Só atua em demos criadas com `ai_real: true` e **nunca** nos fluxos pagos
@@ -28,15 +28,24 @@ Regras da demo inalteradas: 24 h, expiração rígida, sem checkout, sem Telegra
 | # | Módulo (chave) | Formato de entrada | O que o Ultra recebe | Chamadas máx. | Estado (testado com fornecedor falso) |
 |---|---|---|---|---|---|
 | 1 | Contabilista IA (`contabilista_ia`) | texto (chat) | texto | 1 | ✅ **primeiro a testar** — caminho mínimo, sem ficheiros |
-| 2 | Despesas IA (`despesas_ia`) | PDF/JPG/PNG de fatura → JSON; categorização em lotes (texto) | texto extraído do PDF localmente | 1–3 | ✅ PDF com texto · ❌ imagem sem OCR local (recusada) |
-| 3 | Faturas IA (`faturas_ia`) | PDF/JPG/PNG → JSON | texto extraído do PDF | 1 | ✅ PDF com texto · ❌ imagem sem OCR local |
+| 2 | Despesas IA (`despesas_ia`) | PDF/JPG/PNG de fatura → JSON; categorização em lotes (texto) | texto extraído do PDF localmente | 1–3 | ✅ PDF com texto · ✅ imagem JPG/PNG por OCR local |
+| 3 | Faturas IA (`faturas_ia`) | PDF/JPG/PNG → JSON | texto extraído do PDF | 1 | ✅ PDF com texto · ✅ imagem JPG/PNG por OCR local |
 | 4 | Orçamentos IA (`orcamentos_ia`) | texto (pesquisa de preço, JSON) | texto | 1 | ✅ |
 | 5 | CFO Virtual IA (`cfo_ia`) | texto montado no servidor com os dados da demo (exige extrato carregado, senão 400 antes de qualquer chamada) | texto (resposta única, sem streaming) | 1 | ✅ |
-| 6 | Análise Bancária IA (`analise_bancaria_ia`) | CSV/Excel/OFX (sem IA) ou PDF; categorização em lotes (texto) | texto extraído do PDF | 1–3 | ✅ PDF com texto (processamento em segundo plano) · ❌ PDF digitalizado |
-| 7 | Importação de Propostas IA (`importacao_propostas_ia`) | PDF | texto extraído do PDF | 1 | ✅ PDF com texto · ❌ digitalizado |
-| 8 | Importação de Faturas/Stock IA (`importacao_faturas_stock_ia`) | PDF/JPG/PNG → JSON | texto extraído do PDF | 1 | ✅ PDF com texto · ❌ imagem sem OCR local |
+| 6 | Análise Bancária IA (`analise_bancaria_ia`) | CSV/Excel/OFX (sem IA) ou PDF; categorização em lotes (texto) | texto extraído do PDF | 1–3 | ✅ PDF com texto (processamento em segundo plano) · ✅ PDF digitalizado (≤ 3 páginas) por OCR local |
+| 7 | Importação de Propostas IA (`importacao_propostas_ia`) | PDF | texto extraído do PDF | 1 | ✅ PDF com texto · ✅ digitalizado (≤ 3 páginas) por OCR local |
+| 8 | Importação de Faturas/Stock IA (`importacao_faturas_stock_ia`) | PDF/JPG/PNG → JSON | texto extraído do PDF | 1 | ✅ PDF com texto · ✅ imagem JPG/PNG por OCR local |
 
-Ficheiros: PDF → texto local (`pypdf`, ≤ 30 páginas; < 40 caracteres ⇒ «digitalizado», recusado). Imagem → OCR local **só se existir o binário `tesseract`** no servidor (`por+eng`); caso contrário recusada **antes** de qualquer pedido (falha fechada). PDFs digitalizados não têm OCR (exigiria rasterizar). **Nunca** se envia binário, base64 nem imagem ao Ultra. Alternativa «modelo multimodal NVIDIA oficialmente compatível»: **não avaliada** (só foi aprovada a leitura da página do Ultra).
+Ficheiros: PDF com camada de texto → texto local (`pypdf`, ≤ 30 páginas). Imagens JPG/PNG e PDF digitalizado → **OCR local limitado** (secção abaixo). **Nunca** se envia binário, base64 nem imagem ao Ultra, só texto (marcado «obtido por OCR local, pode conter erros de leitura»). Modelo multimodal NVIDIA: não avaliado nem necessário.
+
+## OCR local seguro (`backend/ocr_local.py`)
+- **Dependências:** binário `tesseract` com dados `por` e `eng` (pacotes Debian `tesseract-ocr tesseract-ocr-por tesseract-ocr-eng`, instalados no `backend/Dockerfile`), `pypdfium2==5.15.2` (rasterização de PDF, roda sem bibliotecas de sistema) e Pillow (já existia). Livres, sem serviços pagos nem rede.
+- **Processo separado:** o ficheiro é lido por um *worker* (`python -I ocr_local.py --worker …`) com limites do sistema: memória 1,5 GB (`RLIMIT_AS`), CPU 60 s, ficheiros criados ≤ 64 MB, sem core dumps; tempo total 70 s (25 s por página no tesseract); grupo de processos próprio morto por inteiro ao exceder o tempo; ambiente mínimo (sem `NVIDIA_API_KEY`, Mongo, JWT…).
+- **Validação:** assinatura do ficheiro (não extensão/MIME): só `%PDF-`, PNG, JPEG; tamanho ≤ 5 MB (as demos já limitam a 1 MiB); pixéis lidos do cabeçalho **antes** de decodificar (≤ 12 MP, bombas de descompressão recusadas); PDF cifrado ou corrompido recusado; **máx. 3 páginas** (acima recusa em vez de truncar); página PDF > 2000 pt recusada; imagens reorientadas (EXIF) e reduzidas a ≤ 2400 px.
+- **Temporários:** um diretório `0700` por pedido, apagado sempre (sucesso, erro, tempo ou memória). **Um OCR de cada vez** (os outros esperam ≤ 8 s e recebem «ocupado»), para proteger instâncias pequenas.
+- **Mensagens claras:** «O OCR de imagens/PDF digitalizado não está instalado neste servidor», «PDF digitalizado com N páginas: o máximo é 3», «Imagem demasiado grande (máx. 12 megapíxeis)», «PDF protegido por palavra-passe», «excedeu o tempo limite», «limites de memória», «texto legível» (imagem em branco/desfocada). Sem caminhos nem conteúdo nas mensagens.
+- **Compatibilidade Render:** o `backend/Dockerfile` (usado pelo blueprint `render.yaml`) passa a instalar o tesseract; **um serviço Render com runtime Python nativo (não Docker) não tem `apt`**: aí o OCR fica indisponível e os módulos respondem «OCR não instalado» (PDF com texto continua a funcionar). Não verifiquei qual é o runtime do serviço existente. A imagem Docker **não foi construída aqui** (sem daemon/`deb.debian.org` nesta sessão); o equivalente foi validado em Ubuntu 24.04 (tesseract 5.3.4, por+eng) com os testes.
+- **Custo de recursos:** +~60 MB de imagem (tesseract+dados) e ~100–600 ms por página; ≤ 3 páginas por documento.
 
 ## Passos de configuração (sem valores no chat; ficam no Render/ambiente)
 1. Deploy do SHA desta branch (quando decidires promover).
@@ -53,6 +62,6 @@ Ficheiros: PDF → texto local (`pypdf`, ≤ 30 páginas; < 40 caracteres ⇒ «
 ## Bloqueios e riscos abertos
 1. **Termos «Trial»**: a página rege o serviço pelos *NVIDIA API Trial Terms of Service* (não lidos por mim). Confirma que o uso em demonstrações a potenciais clientes é permitido antes de ligar.
 2. **Sem tarifa nem limites de taxa publicados** na página ⇒ custo fica «desconhecido»; o teto efetivo é o nº de chamadas + quota da conta.
-3. **OCR**: imagens (e PDFs digitalizados) só funcionam com OCR local; este servidor de testes não tem `tesseract`. No Render isso exige instalar o binário (fora do âmbito desta sessão). Até lá, os módulos 2, 3 e 8 funcionam só com PDF com texto.
-4. **Qualidade** do Ultra a extrair JSON/valores de faturas portuguesas **não foi medida** (sem chamadas ao vivo): só provado o encaixe técnico com respostas falsas.
+3. **OCR**: depende do `tesseract` instalado (Dockerfile). Em runtime Python nativo no Render não há `apt`; confirmar o tipo de serviço antes de promover. A qualidade do OCR em fotos reais (sombras, inclinação, manuscritos) não foi medida — só texto impresso nítido fictício.
+4. **Qualidade** do Ultra em JSON/valores já foi confirmada pelo teu QA interno para 7 módulos (PDFs de texto); falta confirmar o CFO e as imagens/PDFs digitalizados com OCR.
 5. `NVIDIA_API_KEY` presente ≠ chave válida: erro 401/403 devolve «A NVIDIA recusou as credenciais…».
