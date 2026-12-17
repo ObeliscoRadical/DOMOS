@@ -97,3 +97,7 @@ async def assert_company_live(raw_db, company_id: Optional[str]) -> None:
     company = await raw_db.companies.find_one({"id": company_id}, {"_id": 0, "is_demo": 1, "demo_marker": 1, "demo": 1})
     if company and (company.get("is_demo") or company.get("demo")) and (not is_demo_company(company) or demo_expired(company)):
         raise HTTPException(status_code=404, detail="Link inválido ou expirado")
+
+
+# Tamanho/tipo do pedido em curso (definido por middleware); usado pelo limite de entrada da IA das demonstrações.
+REQUEST_INFO: ContextVar = ContextVar("REQUEST_INFO", default=None)

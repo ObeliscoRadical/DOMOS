@@ -9,6 +9,21 @@ from openai import AsyncOpenAI
 from google import genai
 from google.genai import types
 
+try:    # limites só para demonstrações (ver ai_limits.py); sem o módulo não há limites e nada muda
+    from ai_limits import DEMO_AI_CALL_LIMITS
+except ImportError:  # pragma: no cover
+    DEMO_AI_CALL_LIMITS = None
+
+
+def _demo_limits():
+    """Limites da demonstração (ou None). Conta a chamada ao fornecedor e recusa as que excedem o plano da autorização."""
+    lim = DEMO_AI_CALL_LIMITS.get() if DEMO_AI_CALL_LIMITS is not None else None
+    if lim is not None:
+        lim["used"] = lim.get("used", 0) + 1
+        if lim["used"] > lim["max_calls"]:
+            raise RuntimeError("Limite de chamadas ao fornecedor de IA por pedido atingido (demonstração).")
+    return lim
+
 
 @dataclass
 class FileContentWithMimeType:
@@ -116,8 +131,10 @@ class LlmChat:
                 "OPENAI_API_KEY não configurada."
             )
 
+        lim = _demo_limits()
         client = AsyncOpenAI(
-            api_key=api_key
+            api_key=api_key,
+            **({"timeout": lim["timeout_s"], "max_retries": 0} if lim else {}),
         )
 
         messages = []
@@ -140,6 +157,7 @@ class LlmChat:
         response = await client.chat.completions.create(
             model=self.model,
             messages=messages,
+            **({"max_completion_tokens": lim["max_output_tokens"]} if lim else {}),
         )
 
         return (
@@ -159,8 +177,10 @@ class LlmChat:
                 "GEMINI_API_KEY não configurada."
             )
 
+        lim = _demo_limits()
         client = genai.Client(
-            api_key=api_key
+            api_key=api_key,
+            **({"http_options": types.HttpOptions(timeout=int(lim["timeout_s"]) * 1000)} if lim else {}),
         )
 
         contents = []
@@ -223,6 +243,8 @@ class LlmChat:
                     pass
 
         config = types.GenerateContentConfig()
+        if lim:
+            config.max_output_tokens = int(lim["max_output_tokens"])
 
         if self.system_message:
             config.system_instruction = (
@@ -256,8 +278,10 @@ class LlmChat:
                     "OPENAI_API_KEY não configurada."
                 )
 
+            lim = _demo_limits()
             client = AsyncOpenAI(
-                api_key=api_key
+                api_key=api_key,
+                **({"timeout": lim["timeout_s"], "max_retries": 0} if lim else {}),
             )
 
             messages = []
@@ -282,6 +306,7 @@ class LlmChat:
                     model=self.model,
                     messages=messages,
                     stream=True,
+                    **({"max_completion_tokens": lim["max_output_tokens"]} if lim else {}),
                 )
             )
 

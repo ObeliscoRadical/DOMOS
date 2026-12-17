@@ -51,6 +51,11 @@ export default function PlanosPage() {
   const { user, logout } = useAuth();
   const isDemo = Boolean(user && user.is_demo);      // o servidor também recusa qualquer compra de uma demonstração
   const [leaveOpen, setLeaveOpen] = useState(false);
+  const demoExpiry = (() => {
+    const d = isDemo && user.demo_expires_at ? new Date(user.demo_expires_at) : null;
+    if (!d || Number.isNaN(d.getTime())) return null;
+    return { local: d.toLocaleString('pt-PT', { dateStyle: 'full', timeStyle: 'short' }), utc: d.toISOString().slice(0, 16).replace('T', ' ') };
+  })();
   const { refreshEntitlements, trackEvent } = useEntitlements();
   const [plans, setPlans] = useState([]);
   const [subData, setSubData] = useState(null);
@@ -315,6 +320,28 @@ export default function PlanosPage() {
       {isDemo && (
         <div data-testid="demo-plans-notice" role="alert" className="rounded-3xl border border-yellow-400/50 bg-yellow-400/10 p-5 text-center space-y-3">
           <p data-testid="demo-plans-notice-text" className="text-sm font-semibold text-yellow-100">{DEMO_PLANS_NOTICE}</p>
+          <div data-testid="demo-expiry" className="text-sm text-yellow-100">
+            {demoExpiry ? (
+              <p>Esta demonstração termina a <strong data-testid="demo-expiry-local">{demoExpiry.local}</strong> (hora do seu dispositivo; {demoExpiry.utc} UTC).
+                Nessa altura esta conta e todos os dados criados nela serão apagados.</p>
+            ) : (
+              <p>Esta demonstração termina 24 horas depois de criada e, nessa altura, esta conta e todos os dados criados nela serão apagados.</p>
+            )}
+          </div>
+          <div data-testid="demo-tutorial" className="mx-auto max-w-xl rounded-2xl border border-yellow-400/30 bg-zinc-950/50 p-4 text-left">
+            <p className="mb-2 text-xs font-black uppercase tracking-wider text-yellow-400">Como aderir ao Domus</p>
+            <ol className="list-decimal space-y-1.5 pl-5 text-sm text-zinc-200">
+              <li data-testid="demo-step-1">Criar uma conta nova com o seu e-mail e dados reais.</li>
+              <li data-testid="demo-step-2">Registar a sua própria empresa.</li>
+              <li data-testid="demo-step-3">Escolher o Start.</li>
+              <li data-testid="demo-step-4">Opcionalmente, acrescentar o Pro (4 módulos de IA) ou o Complete (8 módulos de IA).</li>
+            </ol>
+            <p data-testid="demo-sales-note" className="mt-3 text-xs text-zinc-400">
+              {payOn
+                ? 'O pagamento é feito em segurança depois de escolher o plano, na conta nova.'
+                : 'De momento as vendas online estão fechadas: pode criar a conta, mas ainda não é possível pagar nem ativar um plano.'}
+            </p>
+          </div>
           <Button data-testid="demo-create-account" onClick={() => setLeaveOpen(true)} className="h-11 rounded-xl bg-yellow-400 px-6 font-black text-zinc-950 hover:bg-yellow-500">
             Criar conta para aderir
           </Button>

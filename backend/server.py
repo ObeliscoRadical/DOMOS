@@ -67,9 +67,16 @@ api_router = APIRouter(prefix="/api")
 @app.middleware("http")
 async def reset_tenant_context(request: Request, call_next):
     token = set_request_company_id(None)
+    # tamanho/tipo do pedido para o limite de IA das demonstrações (ver demo_ai); sem Content-Length ⇒ None (falha fechada na demo)
+    cl = request.headers.get("content-length")
+    rtok = demo_core.REQUEST_INFO.set({
+        "bytes": int(cl) if (cl or "").isdigit() else None,
+        "multipart": (request.headers.get("content-type") or "").lower().startswith("multipart/"),
+    })
     try:
         return await call_next(request)
     finally:
+        demo_core.REQUEST_INFO.reset(rtok)
         reset_request_company_id(token)
 
 # Logging

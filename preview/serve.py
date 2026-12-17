@@ -52,6 +52,9 @@ os.environ.update({
     "MANAGER_BOT_TOKEN": "preview-fake-bot", "PONTO_BOT_TOKEN": "preview-fake-bot",
     "TELEGRAM_ADMIN_CHAT_ID": "0", "EMERGENT_EMAIL_KEY": "preview-fake-email-key",
     "VAPID_PRIVATE_KEY": "preview-fake", "VAPID_PUBLIC_KEY": "preview-fake-public",
+    # IA real das demos: só na PRÉVIA e com fornecedor FALSO (nada é chamado ao vivo); em produção estas variáveis não existem
+    "DEMO_AI_ENABLED": "true", "DEMO_AI_COST_AUTHORIZATION": "previa-local-fornecedor-falso",
+    "DEMO_AI_MAX_CALLS_PER_DEMO": "30", "DEMO_AI_MAX_COST_EUR_PER_DEMO": "1.00", "DEMO_AI_GLOBAL_DAILY_CALLS": "200",
 })
 os.environ.update(_SB)              # sandbox: só as duas variáveis do Stripe de TESTE, validadas acima
 _CLI_ADAPTER = None

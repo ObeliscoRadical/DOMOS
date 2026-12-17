@@ -16,6 +16,7 @@ from typing import Any, Dict, Optional
 
 from fastapi import HTTPException
 
+import ai_limits
 import ai_telemetry
 import demo_core
 
@@ -54,13 +55,55 @@ def status() -> Dict[str, Any]:
                               "global_daily_calls": HARD_MAX_GLOBAL_DAILY_CALLS}}
 
 
-def _estimate_eur(module_key: str) -> Optional[float]:
-    decl = ai_telemetry.MODULE_MODELS.get(module_key)
-    est = ai_telemetry.ESTIMATE_TOKENS.get(module_key)
-    if not decl or not est:
+# Limites de ENTRADA por pedido (só demonstrações): corpo JSON e ficheiros. Sem Content-Length ⇒ recusado (falha fechada).
+MAX_JSON_BYTES = 32 * 1024
+MAX_UPLOAD_BYTES = 1024 * 1024
+FILE_MODULES = {"despesas_ia", "faturas_ia", "analise_bancaria_ia", "importacao_propostas_ia", "importacao_faturas_stock_ia"}
+# Pior caso CONSERVADOR (não medido) de tokens de entrada por chamada, dado o limite de tamanho; a saída é limitada pelo fornecedor.
+WORST_PROMPT_TOKENS = {"text": 20_000, "file": 100_000}
+
+
+def _check_input_size(module_key: str) -> None:
+    info = demo_core.REQUEST_INFO.get() or {}
+    size = info.get("bytes")
+    cap = MAX_UPLOAD_BYTES if info.get("multipart") else MAX_JSON_BYTES
+    if size is None:
+        raise HTTPException(status_code=411, detail="Pedido sem tamanho declarado: não é aceite na demonstração.")
+    if size > cap:
+        raise HTTPException(status_code=413, detail=f"Entrada demasiado grande para a demonstração (máx. {cap // 1024} KB).")
+
+
+# Chamadas ao fornecedor que UMA autorização pode fazer numa demonstração (superconjunto dos caminhos reais do código):
+# (modelo, tipo de entrada). Qualquer chamada além deste número é recusada pela camada de IA (ver ai_limits / chat.py).
+_MINI = ("gpt-4o-mini", "text")
+CALL_PLAN = {
+    "contabilista_ia": [("gemini-3.1-pro-preview", "text")],
+    "despesas_ia": [("gemini-3.1-pro-preview", "file"), _MINI, _MINI],          # extrair (1 Gemini) OU categorizar em lotes (≤3 mini)
+    "faturas_ia": [("gemini-3.1-pro-preview", "file")],
+    "orcamentos_ia": [("gpt-5.2", "text")],
+    "cfo_ia": [("gpt-5.4", "text")],
+    "analise_bancaria_ia": [("gemini-3.1-pro-preview", "file"), _MINI, _MINI],   # PDF (1 Gemini) + categorização em lotes (≤2 mini)
+    "importacao_propostas_ia": [("gemini-3.1-pro-preview", "file")],
+    "importacao_faturas_stock_ia": [("gemini-3.1-pro-preview", "file")],
+}
+
+
+def _worst_case_eur(module_key: str) -> Optional[float]:
+    """Custo máximo de uma autorização com os limites de entrada, saída e nº de chamadas (None ⇒ algum modelo sem tarifa ⇒ não delimitável)."""
+    plan = CALL_PLAN.get(module_key)
+    if not plan:
         return None
-    c = ai_telemetry.compute_cost(decl["model"], est["prompt"], est["completion"], "estimated")
-    return c["cost_eur"]
+    total = 0.0
+    for model, kind in plan:
+        c = ai_telemetry.compute_cost(model, WORST_PROMPT_TOKENS[kind], ai_limits.DEMO_MAX_OUTPUT_TOKENS, "estimated")["cost_eur"]
+        if c is None:
+            return None
+        total += c
+    return round(total, 6)
+
+
+def _estimate_eur(module_key: str) -> Optional[float]:
+    return _worst_case_eur(module_key)
 
 
 async def reserve(raw_db, company_id: str, module_key: str) -> None:
@@ -72,6 +115,7 @@ async def reserve(raw_db, company_id: str, module_key: str) -> None:
     reg = await raw_db.demo_tenants.find_one({"company_id": company_id}, {"_id": 1, "ai_real": 1})
     if not reg or reg.get("ai_real") is not True:
         raise off
+    _check_input_size(module_key)
     est = _estimate_eur(module_key)
     if est is None:
         raise HTTPException(status_code=503, detail="Esta funcionalidade não tem tarifa validada: o custo na demonstração não é delimitável, por isso fica desligada.")
@@ -87,3 +131,6 @@ async def reserve(raw_db, company_id: str, module_key: str) -> None:
     if not g:
         await raw_db.demo_tenants.update_one({"_id": reg["_id"]}, {"$inc": {"ai_calls": -1, "ai_cost_est_eur": -est}})
         raise HTTPException(status_code=429, detail="Limite diário global de IA das demonstrações atingido.")
+    # a partir daqui, qualquer chamada ao fornecedor neste pedido leva teto de saída e de duração
+    ai_limits.DEMO_AI_CALL_LIMITS.set({"max_output_tokens": ai_limits.DEMO_MAX_OUTPUT_TOKENS, "timeout_s": ai_limits.DEMO_CALL_TIMEOUT_S,
+                                       "max_calls": len(CALL_PLAN[module_key]), "used": 0})
