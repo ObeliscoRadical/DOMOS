@@ -42,7 +42,7 @@ export default function QaZeroPage() {
       ) : status.bound ? (
         <div className="space-y-3">
           <p className="text-sm text-zinc-300">Estado: {status.state}. Start 15,90 € com cupão de 100 %: total 0 €. O plano só é ativado depois de o Stripe confirmar.</p>
-          {status.state !== 'redeemed' && <Button data-testid="qa-zero-open" disabled={busy} onClick={open}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Abrir checkout de 0 €'}</Button>}
+          {!['redeemed', 'redeeming'].includes(status.state) && <Button data-testid="qa-zero-open" disabled={busy} onClick={open}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Abrir checkout de 0 €'}</Button>}
         </div>
       ) : (
         <div className="space-y-3">

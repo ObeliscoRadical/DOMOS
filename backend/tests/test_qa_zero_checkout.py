@@ -16,6 +16,7 @@ from test_domus_plans_local import (  # noqa: F401
 
 CPN = {}          # cupões falsos criados
 RET = {}          # sobreposições da sessão devolvida pelo Stripe falso (verificação autoritativa)
+EXPIRED = []      # sessões expiradas via API
 
 
 @pytest.fixture
@@ -29,32 +30,69 @@ def qa_on(stripe_on, monkeypatch):
     FAKE_STRIPE["livemode"] = True
     CPN.clear(); RET.clear()
     orig = stripe.checkout.Session.retrieve
+    orig_create = stripe.checkout.Session.create
+    orig_expire = stripe.checkout.Session.expire
+    EXPIRED.clear()
+
+    def create(**kw):
+        sess = orig_create(**kw)
+        if kw.get("discounts"):          # forma da resposta do Stripe à criação (valores calculados pelo Stripe)
+            cp = kw["discounts"][0]["coupon"]
+            sess.update({"expires_at": kw.get("expires_at"), "currency": "eur", "amount_subtotal": 1590, "amount_total": 0,
+                         "total_details": {"amount_discount": 1590, "amount_tax": 0, "amount_shipping": 0},
+                         "discounts": [{"coupon": cp, "promotion_code": None}]})
+            sess.update(RET.get("create", {}))
+        if RET.get("on_create"):
+            RET.pop("on_create")()
+        return sess
+
+    def expire(sid, **kw):
+        EXPIRED.append(sid)
+        return orig_expire(sid, **kw)
+
+    def _discount(cid):
+        fmt = RET.get("fmt", "source_str")
+        if fmt == "source_str":
+            return {"id": "di_1", "object": "discount", "source": {"type": "coupon", "coupon": cid}, "start": 1}
+        if fmt == "source_obj":
+            return {"id": "di_1", "object": "discount", "source": {"type": "coupon", "coupon": {"id": cid, "object": "coupon", "percent_off": 100.0}}, "start": 1}
+        if fmt == "legacy":
+            return {"id": "di_1", "object": "discount", "coupon": {"id": cid, "object": "coupon", "percent_off": 100.0}, "start": 1}
+        if fmt == "legacy_str":
+            return {"id": "di_1", "object": "discount", "coupon": cid, "start": 1}
+        return {"id": "di_1", "object": "discount", "source": {"type": "other"}, "start": 1}      # forma desconhecida: recusar
 
     def retr(sid, **kw):
         if not kw.get("expand"):
             return orig(sid, **kw)
         if RET.get("fail"):
             raise stripe.APIConnectionError("sem ligação")
+        if RET.get("on_retrieve"):
+            RET.pop("on_retrieve")()          # simula uma revogação/expiração que chega a meio do processamento do webhook
         base = FAKE_STRIPE["sessions"][sid]
-        cid = (base["metadata"] or {}).get("coupon_for_test") or RET.get("coupon_id") or _coupon_of(sid)
-        full = {**base, "payment_status": "no_payment_required", "amount_total": 0, "amount_subtotal": 1590, "currency": "eur",
-                "total_details": {"breakdown": {"discounts": [{"amount": 1590, "discount": {"coupon": {"id": cid}}}]}}}
+        cid = RET.get("coupon_id") or base["discounts"][0]["coupon"]
+        full = {**base, "object": "checkout.session", "payment_status": "no_payment_required", "status": "complete",
+                "amount_total": 0, "amount_subtotal": 1590, "currency": "eur",
+                "total_details": {"amount_discount": 1590, "amount_tax": 0, "amount_shipping": 0,
+                                  "breakdown": {"discounts": [{"amount": 1590, "discount": _discount(cid)}], "taxes": []}}}
         full.update(RET.get("session", {}))
         if RET.get("no_discount"):
-            full["total_details"] = {"breakdown": {"discounts": []}}
-        return full
+            full["total_details"] = {"amount_discount": 0, "breakdown": {"discounts": [], "taxes": []}}
+        return stripe.checkout.Session.construct_from(full, "sk_live_fake")     # objeto do SDK (StripeObject), como em produção
 
     def c_retrieve(cid, **kw):
         if cid not in CPN:
             raise stripe.InvalidRequestError("não existe", param=None, code="resource_missing")
-        return {**CPN[cid], **RET.get("coupon", {})}
+        return stripe.Coupon.construct_from({**CPN[cid], **RET.get("coupon", {})}, "sk_live_fake")
 
     def c_create(**kw):
-        CPN[kw["id"]] = {"id": kw["id"], "percent_off": kw["percent_off"], "duration": kw["duration"],
+        CPN[kw["id"]] = {"id": kw["id"], "object": "coupon", "percent_off": 100.0, "duration": kw["duration"],
                          "max_redemptions": kw["max_redemptions"], "times_redeemed": 0, "livemode": True}
-        return CPN[kw["id"]]
+        return stripe.Coupon.construct_from(CPN[kw["id"]], "sk_live_fake")
 
+    monkeypatch.setattr(stripe.checkout.Session, "create", staticmethod(create))
     monkeypatch.setattr(stripe.checkout.Session, "retrieve", staticmethod(retr))
+    monkeypatch.setattr(stripe.checkout.Session, "expire", staticmethod(expire))
     monkeypatch.setattr(stripe.Coupon, "retrieve", staticmethod(c_retrieve))
     monkeypatch.setattr(stripe.Coupon, "create", staticmethod(c_create))
     return stripe_on
@@ -353,3 +391,265 @@ def test_public_validation_unchanged_zero_total_never_activates_outside_qa_path(
     assert entitlements(client, c)["activated"] is False
     # QA exige a marca E o estado QA ligado: com o percurso desligado nada passa
     assert client.get("/api/billing/plans").json()["online_payments_enabled"] is False
+
+
+# ======================================================================== correções da revisão de 868ca10
+
+def _set_tok(token, **fields):
+    h = hashlib.sha256(token.encode()).hexdigest()
+    _db(lambda d: d.qa_zero_tokens.update_one({"_id": h}, {"$set": fields}))
+
+
+def _iso(minutes):
+    return (datetime.now(timezone.utc) + timedelta(minutes=minutes)).isoformat()
+
+
+def test_session_never_outlives_token_and_total_zero_is_verified_before_url(client, owner, qa_on):
+    token, c, sid = new_flow(client, owner, "life")
+    kw = qa_on[-1]
+    tok = _tokdoc(token)
+    exp = datetime.fromisoformat(tok["expires_at"]).timestamp()
+    assert 30 * 60 <= kw["expires_at"] - datetime.now(timezone.utc).timestamp() <= 121 * 60      # janela do Stripe (30 min–24 h) e ≤ 2 h
+    assert kw["expires_at"] < exp                                                                   # nunca depois do token
+
+
+def test_checkout_refused_when_token_has_less_than_35_minutes(client, owner, qa_on):
+    token = issue(client, owner); c = register(client, "short")
+    assert claim(client, c, token).status_code == 200
+    _set_tok(token, expires_at=_iso(20))
+    r = start_checkout(client, c)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "qa_token_expiring" and FAKE_STRIPE["calls"] == 0
+
+
+@pytest.mark.parametrize("create_over", [
+    {"amount_total": 1590}, {"amount_subtotal": 1000}, {"currency": "usd"},
+    {"total_details": {"amount_discount": 0}}, {"discounts": [{"coupon": "outro", "promotion_code": None}]},
+    {"expires_at": 4102444800},         # a sessão viveria mais do que o token
+])
+def test_url_is_not_delivered_if_stripe_session_is_not_a_valid_zero_total(client, owner, qa_on, create_over):
+    token = issue(client, owner); c = register(client, "badcreate")
+    assert claim(client, c, token).status_code == 200
+    RET["create"] = create_over
+    r = start_checkout(client, c)
+    assert r.status_code == 502 and "url" not in r.text, r.text
+    assert len(EXPIRED) == 1                                                                         # sessão expirada de imediato
+    assert _db(lambda d: d.checkout_locks.find_one({"company_id": c["company_id"]})) is None        # reserva libertada
+    assert entitlements(client, c)["activated"] is False
+
+
+def test_revocation_during_session_creation_wins_and_session_is_expired(client, owner, qa_on):
+    token = issue(client, owner); c = register(client, "racerev")
+    assert claim(client, c, token).status_code == 200
+    RET["on_create"] = lambda: _set_tok(token, state="revoked")                  # revogado enquanto o Stripe cria a sessão
+    r = start_checkout(client, c)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "qa_token_revoked" and "url" not in r.text
+    assert len(EXPIRED) == 1 and _tokdoc(token)["state"] == "revoked"                            # a gravação não sobrescreveu «revoked»
+    assert _tokdoc(token).get("session_id") is None
+
+
+def test_expiry_during_session_creation_wins(client, owner, qa_on):
+    token = issue(client, owner); c = register(client, "raceexp")
+    assert claim(client, c, token).status_code == 200
+    RET["on_create"] = lambda: _set_tok(token, expires_at=_iso(-1))
+    r = start_checkout(client, c)
+    assert r.status_code == 409 and len(EXPIRED) == 1 and _tokdoc(token)["state"] == "claimed"
+
+
+def test_revoke_after_session_created_expires_stripe_session_and_blocks_activation(client, owner, qa_on):
+    token, c, sid = new_flow(client, owner, "revafter")
+    tid = _tokdoc(token)["_id"][:12]
+    out = client.post(f"/api/superadmin/qa-zero/tokens/{tid}/revoke", headers=owner).json()
+    assert out == {"revoked": 1, "stripe_sessions_expired": 1, "not_revocable": 0} and EXPIRED == [sid]
+    assert _db(lambda d: d.checkout_locks.find_one({"company_id": c["company_id"]})) is None
+    r = post_hook(client, qa_event(sid, c["company_id"]))                      # um pagamento «tardio» já não ativa nada
+    assert r.json().get("reason") == "token_revoked" and entitlements(client, c)["activated"] is False
+    assert _tokdoc(token)["state"] == "revoked"                                # o webhook não ressuscitou o token
+
+
+def test_webhook_checks_token_validity_at_event_time(client, owner, qa_on):
+    token, c, sid = new_flow(client, owner, "evtexp")
+    _set_tok(token, expires_at=_iso(-1))                                       # expirou antes de o evento ser processado
+    assert post_hook(client, qa_event(sid, c["company_id"])).json().get("reason") == "token_expired"
+    assert entitlements(client, c)["activated"] is False
+    token2, c2, sid2 = new_flow(client, owner, "evtcreated")
+    ev = qa_event(sid2, c2["company_id"])
+    ev["created"] = int((datetime.now(timezone.utc) + timedelta(days=3)).timestamp())      # hora do evento depois de expirar o token
+    assert post_hook(client, ev).json().get("reason") == "token_expired"
+    assert entitlements(client, c2)["activated"] is False
+
+
+def test_session_that_outlives_token_in_stripe_is_refused_at_webhook(client, owner, qa_on):
+    token, c, sid = new_flow(client, owner, "outlive")
+    RET["session"] = {"expires_at": 4102444800}
+    assert post_hook(client, qa_event(sid, c["company_id"])).json().get("reason") == "stripe_verification_failed"
+    assert entitlements(client, c)["activated"] is False
+
+
+@pytest.mark.parametrize("fmt,ok", [("source_str", True), ("source_obj", True), ("legacy", True), ("legacy_str", True), ("unknown", False)])
+def test_discount_formats_current_source_coupon_and_legacy_coupon(client, owner, qa_on, fmt, ok):
+    token, c, sid = new_flow(client, owner, "fmt" + fmt[:3])
+    RET["fmt"] = fmt
+    r = post_hook(client, qa_event(sid, c["company_id"])).json()
+    assert (r.get("activated") == "start") is ok, r
+    assert entitlements(client, c)["activated"] is ok
+
+
+def test_sdk_objects_are_not_dicts_and_are_handled():
+    """Em SDK ≥ 15 os objetos Stripe não têm .get(): a validação trabalha sobre cópias dict (regressão do 868ca10)."""
+    import qa_zero_checkout as qz
+    s = stripe.checkout.Session.construct_from({
+        "id": "cs_x", "object": "checkout.session", "currency": "eur", "amount_subtotal": 1590, "amount_total": 0,
+        "total_details": {"amount_discount": 1590, "breakdown": {"discounts": [{"amount": 1590, "discount": {
+            "id": "di_1", "object": "discount", "source": {"type": "coupon", "coupon": "domos-qa-x"}, "start": 1}}]}}}, "k")
+    with pytest.raises(AttributeError):
+        s.get("id")
+    assert qz.session_zero_ok(qz._plain(s), "domos-qa-x", need_breakdown=True) is True
+    assert qz.session_zero_ok(qz._plain(s), "outro", need_breakdown=True) is False
+
+
+# ---------------------------------------------------------------- DB transitória, registo interrompido, duplicados
+
+def _break_db(monkeypatch, collection, method, times=1):
+    """Faz a próxima(s) chamada(s) à coleção falhar com um erro transitório do Mongo."""
+    from pymongo.errors import AutoReconnect
+    import server
+    col = getattr(server.raw_db, collection)
+    orig = getattr(type(col), method)
+    state = {"n": times}
+
+    async def boom(self, *a, **k):
+        if self.name == collection and state["n"] > 0:
+            state["n"] -= 1
+            raise AutoReconnect("falha transitória simulada")
+        return await orig(self, *a, **k)
+    monkeypatch.setattr(type(col), method, boom)
+    return state
+
+
+def test_transient_db_error_on_payment_insert_is_503_not_duplicate_and_retry_activates(client, owner, qa_on, monkeypatch):
+    token, c, sid = new_flow(client, owner, "db1")
+    _break_db(monkeypatch, "stripe_payments", "insert_one")
+    r = post_hook(client, qa_event(sid, c["company_id"]))
+    assert r.status_code == 503 and entitlements(client, c)["activated"] is False
+    assert _db(lambda d: d.stripe_payments.find_one({"session_id": sid})) is None             # nada ficou «processing»/«duplicate»
+    assert post_hook(client, qa_event(sid, c["company_id"])).json().get("activated") == "start"
+
+
+def test_transient_db_error_mid_processing_marks_interrupted_and_retry_resumes(client, owner, qa_on, monkeypatch):
+    token, c, sid = new_flow(client, owner, "db2")
+    _break_db(monkeypatch, "entitlement_claims", "insert_one")                                 # falha DEPOIS do token passar a «redeeming»
+    assert post_hook(client, qa_event(sid, c["company_id"])).status_code == 503
+    assert _db(lambda d: d.stripe_payments.find_one({"session_id": sid}))["status"] == "interrupted"
+    assert _tokdoc(token)["state"] == "redeeming" and entitlements(client, c)["activated"] is False
+    r = post_hook(client, qa_event(sid, c["company_id"]))                                     # o reenvio retoma e conclui
+    assert r.json().get("activated") == "start" and r.json().get("resumed") is True
+    assert _tokdoc(token)["state"] == "redeemed" and entitlements(client, c)["activated"] is True
+    assert post_hook(client, qa_event(sid, c["company_id"])).json().get("duplicate") is True
+
+
+def test_stale_processing_record_is_taken_over_but_fresh_one_waits(client, owner, qa_on):
+    token, c, sid = new_flow(client, owner, "stale")
+    now = datetime.now(timezone.utc)
+    _db(lambda d: d.stripe_payments.insert_one({"session_id": sid, "company_id": c["company_id"], "status": "processing", "at": now.isoformat()}))
+    assert post_hook(client, qa_event(sid, c["company_id"])).status_code == 503                # outro processo ainda a trabalhar
+    _db(lambda d: d.stripe_payments.update_one({"session_id": sid}, {"$set": {"at": (now - timedelta(minutes=10)).isoformat()}}))
+    assert post_hook(client, qa_event(sid, c["company_id"])).json().get("activated") == "start"   # interrompido: retomado
+
+
+def test_crash_after_activation_before_finalize_is_completed_without_review(client, owner, qa_on, monkeypatch):
+    token, c, sid = new_flow(client, owner, "crash")
+    from pymongo.errors import AutoReconnect
+    import server
+    col = server.raw_db.stripe_payments
+    orig = type(col).update_one
+    state = {"n": 1}
+
+    async def boom(self, flt, upd, *a, **k):
+        if self.name == "stripe_payments" and (upd.get("$set") or {}).get("status") == "activated" and state["n"] > 0:
+            state["n"] -= 1
+            raise AutoReconnect("falha transitória simulada")
+        return await orig(self, flt, upd, *a, **k)
+    monkeypatch.setattr(type(col), "update_one", boom)
+    assert post_hook(client, qa_event(sid, c["company_id"])).status_code == 503
+    assert entitlements(client, c)["activated"] is True                                       # já ativado uma única vez
+    r = post_hook(client, qa_event(sid, c["company_id"]))
+    assert r.json().get("activated") == "start" and r.json().get("needs_review") is None      # concluído, não «already_activated»
+    assert _db(lambda d: d.plan_activations.count_documents({"company_id": c["company_id"]})) == 1
+    assert _tokdoc(token)["state"] == "redeemed"
+
+
+def test_db_error_on_claim_is_503_and_token_stays_usable(client, owner, qa_on, monkeypatch):
+    token = issue(client, owner); c = register(client, "dbclaim")
+    _break_db(monkeypatch, "qa_zero_bindings", "insert_one")
+    assert claim(client, c, token).status_code == 503
+    assert _tokdoc(token)["state"] == "issued"                                                 # desfeito: continua reivindicável
+    assert claim(client, c, token).status_code == 200
+
+
+# ---------------------------------------------------------------- concorrência
+
+def _parallel(fns):
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=len(fns)) as ex:
+        return [f.result() for f in [ex.submit(fn) for fn in fns]]
+
+
+def test_concurrent_claims_of_one_token_have_exactly_one_winner(client, owner, qa_on):
+    token = issue(client, owner)
+    accounts = [register(client, f"par{i}") for i in range(8)]
+    codes = sorted(r.status_code for r in _parallel([lambda c=c: claim(client, c, token) for c in accounts]))
+    assert codes.count(200) == 1 and codes.count(403) == 7, codes
+    winner = [c for c in accounts if _tokdoc(token)["company_id"] == c["company_id"]]
+    assert len(winner) == 1
+
+
+def test_concurrent_checkout_requests_create_one_session_one_coupon(client, owner, qa_on):
+    token = issue(client, owner); c = register(client, "parco")
+    assert claim(client, c, token).status_code == 200
+    rs = _parallel([lambda: start_checkout(client, c) for _ in range(6)])
+    assert all(r.status_code == 200 for r in rs), [r.text for r in rs]
+    assert len({r.json()["session_id"] for r in rs}) == 1 and FAKE_STRIPE["calls"] == 1 and len(CPN) == 1
+
+
+def test_concurrent_webhook_deliveries_activate_once(client, owner, qa_on):
+    token, c, sid = new_flow(client, owner, "parwh")
+    rs = _parallel([lambda: post_hook(client, qa_event(sid, c["company_id"])) for _ in range(6)])
+    outs = [(r.status_code, r.json()) for r in rs]
+    assert sum(1 for s, j in outs if j.get("activated") == "start") == 1, outs
+    assert all(s == 200 or s == 503 for s, j in outs)                                         # os outros: duplicado ou «a processar» (retry)
+    assert _db(lambda d: d.plan_activations.count_documents({"company_id": c["company_id"]})) == 1
+    assert post_hook(client, qa_event(sid, c["company_id"])).json().get("duplicate") is True
+
+
+def test_concurrent_revoke_and_webhook_never_activate_after_revocation(client, owner, qa_on):
+    for i in range(5):
+        token, c, sid = new_flow(client, owner, f"parrv{i}")
+        tid = _tokdoc(token)["_id"][:12]
+        r_rev, r_wh = _parallel([lambda: client.post(f"/api/superadmin/qa-zero/tokens/{tid}/revoke", headers=owner),
+                                 lambda: post_hook(client, qa_event(sid, c["company_id"]))])
+        state = _tokdoc(token)["state"]
+        activated = entitlements(client, c)["activated"]
+        if r_rev.json().get("revoked") == 1:          # a revogação ganhou: nunca ativa
+            assert state == "revoked" and activated is False, (i, state, r_wh.text)
+        else:                                          # o webhook ganhou primeiro: ativou uma vez e a revogação já não vale
+            assert state == "redeemed" and activated is True and r_rev.json()["not_revocable"] in (0, 1)
+
+
+def test_public_checkout_still_closed_and_unflexible(client, owner, qa_on):
+    """O percurso QA não abre vendas nem aceita cupões no checkout público."""
+    c = register(client, "pubclosed")
+    assert client.get("/api/billing/plans").json()["online_payments_enabled"] is False
+    r = client.post("/api/billing/create-checkout-session", json={"plan_id": "start", "coupon_code": "X", "discounts": [{"coupon": "x"}]}, headers=c["headers"])
+    assert r.status_code == 503 and FAKE_STRIPE["calls"] == 0
+
+
+def test_revocation_or_expiry_arriving_mid_webhook_wins_over_activation(client, owner, qa_on):
+    token, c, sid = new_flow(client, owner, "midrev")
+    RET["on_retrieve"] = lambda: _set_tok(token, state="revoked")
+    r = post_hook(client, qa_event(sid, c["company_id"]))
+    assert r.json().get("needs_review") is True and entitlements(client, c)["activated"] is False
+    assert _tokdoc(token)["state"] == "revoked"
+    token2, c2, sid2 = new_flow(client, owner, "midexp")
+    RET["on_retrieve"] = lambda: _set_tok(token2, expires_at=_iso(-1))
+    r = post_hook(client, qa_event(sid2, c2["company_id"]))
+    assert r.json().get("reason") == "token_revoked_or_expired" and entitlements(client, c2)["activated"] is False
