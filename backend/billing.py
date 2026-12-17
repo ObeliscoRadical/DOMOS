@@ -7,7 +7,7 @@ Renovação MANUAL: não há renovação automática nem cobrança recorrente.
 Pagamento com Stripe (Checkout, modo "payment", sem subscrições): cada compra/renovação é um
 pagamento único que o webhook ASSINADO confirma. Só então o servidor ativa o plano (Start: sem
 expiração; Pro/Complete: +30 dias). Os preços vêm sempre do servidor, nunca do cliente.
-Sem STRIPE_SECRET_KEY o checkout fica indisponível (503) e a ativação manual pelo Super Admin continua.
+Sem CHECKOUT_ENABLED (por omissão) ou sem STRIPE_MODE/chave/segredo coerentes, novas compras ficam indisponíveis (503) e a ativação manual pelo Super Admin continua.
 """
 from datetime import datetime, timezone
 from typing import Optional, Dict, Any
@@ -39,16 +39,19 @@ import checkout_guard as guard
 logger = logging.getLogger(__name__)
 
 
-def stripe_key() -> str:
-    return os.environ.get("STRIPE_SECRET_KEY", "")
-
-
-def webhook_secret() -> str:
-    return os.environ.get("STRIPE_WEBHOOK_SECRET", "")
+from stripe_config import (  # noqa: E402
+    stripe_key, webhook_secret, configured_mode, config_valid, new_checkouts_open, livemode_ok,
+)
 
 
 def payments_enabled() -> bool:
-    return bool(stripe_key() and webhook_secret())
+    """Capacidade de CONFIRMAR e RECONCILIAR pagamentos (chaves + modo explícito coerente). Não abre compras novas."""
+    return config_valid()
+
+
+def new_checkouts_enabled() -> bool:
+    """Abre NOVAS compras: exige CHECKOUT_ENABLED explícito (desligado por omissão) e configuração válida."""
+    return new_checkouts_open()
 
 
 def expected_amount_cents(plan_id: str) -> int:
@@ -128,8 +131,9 @@ def create_billing_router(db, get_current_user):
             "plans": public_plans(),
             "currency": "EUR",
             "renewal": "manual",
-            "online_payments_enabled": payments_enabled(),
-            "activation": "stripe" if payments_enabled() else "administrative",
+            "online_payments_enabled": new_checkouts_enabled(),      # há botão de compra nova
+            "payments_reconciliation_enabled": payments_enabled(),    # verificar/cancelar compras já iniciadas
+            "activation": "stripe" if new_checkouts_enabled() else "administrative",
         }
 
     @billing_router.get("/subscription")
@@ -153,7 +157,8 @@ def create_billing_router(db, get_current_user):
             "plan": next(p for p in public_plans() if p["id"] == ent["plan"]),
             "plans": public_plans(),
             "entitlements": ent,
-            "online_payments_enabled": payments_enabled(),
+            "online_payments_enabled": new_checkouts_enabled(),
+            "payments_reconciliation_enabled": payments_enabled(),
             "pending_checkouts": await guard.pending_for_company(db.raw, company["id"]),
         }
 
@@ -198,8 +203,9 @@ def create_billing_router(db, get_current_user):
         """Cria um Checkout Stripe de pagamento único para Start, Pro ou Complete (30 dias)."""
         if user.get("role") != "admin":
             raise HTTPException(status_code=403, detail="Apenas o administrador da empresa pode comprar um plano")
-        if not payments_enabled():
-            raise HTTPException(status_code=503, detail="Os pagamentos online não estão disponíveis neste momento.")
+        if not new_checkouts_enabled():
+            raise HTTPException(status_code=503, detail={"code": "new_checkouts_disabled",
+                                "message": "Os pagamentos online não estão disponíveis neste momento."})
         plan_id = normalize_plan_name(input.plan_id)
         if plan_id not in (PLAN_START, PLAN_PRO, PLAN_COMPLETE):
             raise HTTPException(status_code=400, detail="Plano inválido")
@@ -424,7 +430,7 @@ def create_billing_router(db, get_current_user):
         Ativa o plano só em pagamento confirmado, com valor e moeda iguais aos do servidor, e uma
         única vez por sessão (idempotente).
         """
-        if not webhook_secret():
+        if not webhook_secret() or not config_valid():
             raise HTTPException(status_code=503, detail="Webhook não configurado")
         payload = await request.body()
         if not stripe_signature:
@@ -436,6 +442,12 @@ def create_billing_router(db, get_current_user):
             raise HTTPException(status_code=400, detail="Assinatura inválida")
 
         etype = event["type"]
+        if not livemode_ok(event):   # evento de outro modo (ou sem modo): nada é processado
+            logger.error("Webhook Stripe recusado: modo do evento não corresponde ao STRIPE_MODE configurado (%s)", etype)
+            raise HTTPException(status_code=400, detail="Modo Stripe do evento não corresponde à configuração")
+        if etype.startswith("checkout.session.") and not livemode_ok(event["data"]["object"]):
+            logger.error("Webhook Stripe recusado: modo da sessão não corresponde ao STRIPE_MODE configurado (%s)", etype)
+            raise HTTPException(status_code=400, detail="Modo Stripe da sessão não corresponde à configuração")
         if etype == "checkout.session.expired":  # sessão fechada/expirada no Stripe: liberta a reserva
             obj = event["data"]["object"]
             md = obj.get("metadata") or {}

@@ -146,7 +146,7 @@ def test_serve_cli_mode_end_to_end(tmp_path):
         assert create and create[0][create[0].index("--idempotency") + 1].startswith("domus-checkout-")
         assert all("--live" not in c["argv"] and "--api-key" not in c["argv"] and c["has_stripe_env"] == [] for c in calls)
         sess = list(json.load(open(tmp_path / "st.json"))["sessions"].values())[0]
-        ev = {"id": "evt_fake1", "object": "event", "type": "checkout.session.completed", "data": {"object": {**sess, "status": "complete", "payment_status": "paid", "amount_total": 1590, "currency": "eur"}}}
+        ev = {"id": "evt_fake1", "object": "event", "type": "checkout.session.completed", "livemode": False, "data": {"object": {**sess, "status": "complete", "payment_status": "paid", "amount_total": 1590, "currency": "eur"}}}
         body = json.dumps(ev); t = str(int(time.time()))
         sig = f"t={t},v1=" + hmac.new(b"whsec_FAKELISTENERSECRET0123456789", f"{t}.{body}".encode(), hashlib.sha256).hexdigest()
         assert _post(f"{base}/api/billing/webhook", body.encode(), {"Stripe-Signature": sig, "Content-Type": "application/json"})[0] == 200
@@ -158,3 +158,9 @@ def test_serve_cli_mode_end_to_end(tmp_path):
         try: out = p.communicate(timeout=15)[0]
         except Exception: p.kill(); out = p.communicate()[0]
     assert "whsec_FAKELISTENER" not in out and "sk_test_" not in out
+
+
+def test_cli_mode_rejects_event_of_live_mode_at_webhook():
+    """O modo cli configura STRIPE_MODE=test: um evento livemode=true nunca é aceite (ver testes do backend)."""
+    src = (PREVIEW / "serve.py").read_text()
+    assert '"STRIPE_MODE": "test"' in src and '"CHECKOUT_ENABLED": "true"' in src

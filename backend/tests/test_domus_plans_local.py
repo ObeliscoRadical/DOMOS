@@ -557,6 +557,7 @@ FAKE_STRIPE = {}
 
 def _reset_fake_stripe():
     FAKE_STRIPE.clear()
+    FAKE_STRIPE.pop("livemode", None)
     FAKE_STRIPE.update(status={}, sessions={}, idem={}, script=[], calls=0, keys=[],
                        fail={"retrieve": False, "expire": False, "create": False, "replay": False, "list": False,
                              "replay_exc": None, "list_empty": False, "list_has_more": False, "retrieve_status": None})
@@ -567,6 +568,8 @@ def stripe_on(monkeypatch):
     """Provedor FALSO com idempotência (chave+parâmetros), resposta perdida, rejeição definitiva, 5xx repetido e listagem."""
     monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_fake_never_used")
     monkeypatch.setenv("STRIPE_WEBHOOK_SECRET", WHSEC)
+    monkeypatch.setenv("STRIPE_MODE", "test")          # modo explícito (nunca deduzido da chave)
+    monkeypatch.setenv("CHECKOUT_ENABLED", "true")     # novas compras abertas explicitamente
     monkeypatch.setenv("FRONTEND_URL", "https://previa.example.test")
     created = []
     _reset_fake_stripe()
@@ -576,7 +579,7 @@ def stripe_on(monkeypatch):
         created.append(kw)
         FAKE_STRIPE["status"][sid] = "open"
         sess = {"id": sid, "url": f"https://checkout.stripe.test/{sid}", "status": "open",
-                "metadata": kw.get("metadata") or {}, "created": int(time.time())}
+                "metadata": kw.get("metadata") or {}, "created": int(time.time()), "livemode": FAKE_STRIPE.get("livemode", False)}
         FAKE_STRIPE["sessions"][sid] = sess
         return sess
 
@@ -618,13 +621,13 @@ def stripe_on(monkeypatch):
     def fake_retrieve(sid, **kw):
         if FAKE_STRIPE["fail"]["retrieve"]:
             raise RuntimeError("falha simulada")
-        return {"id": sid, "status": FAKE_STRIPE["status"][sid]}
+        return {"id": sid, "status": FAKE_STRIPE["status"][sid], "livemode": FAKE_STRIPE.get("livemode", False)}
 
     def fake_expire(sid, **kw):
         if FAKE_STRIPE["fail"]["expire"] or FAKE_STRIPE["status"][sid] != "open":
             raise RuntimeError("não expirável")
         FAKE_STRIPE["status"][sid] = "expired"
-        return {"id": sid, "status": "expired"}
+        return {"id": sid, "status": "expired", "livemode": FAKE_STRIPE.get("livemode", False)}
 
     def fake_list(**kw):
         if FAKE_STRIPE["fail"]["list"]:
@@ -649,8 +652,8 @@ def signed(event, secret=WHSEC):
 
 
 def paid_event(sid, company_id, plan, amount, status="paid", currency="eur"):
-    return {"id": "evt_" + sid, "object": "event", "type": "checkout.session.completed",
-            "data": {"object": {"id": sid, "object": "checkout.session", "payment_status": status,
+    return {"id": "evt_" + sid, "object": "event", "type": "checkout.session.completed", "livemode": False,
+            "data": {"object": {"id": sid, "object": "checkout.session", "payment_status": status, "livemode": False,
                                 "amount_total": amount, "currency": currency,
                                 "metadata": {"company_id": company_id, "plan": plan}}}}
 
@@ -999,7 +1002,7 @@ def test_cancel_expire_and_new_attempt_for_start(client, owner, stripe_on):
     # webhook de sessão expirada liberta a reserva
     c2 = register(client, "expwh"); h2 = c2["headers"]
     s = _checkout(client, h2, "start").json()["session_id"]
-    ev = {"id": "evt_exp_" + s, "type": "checkout.session.expired", "data": {"object": {"id": s, "metadata": {"company_id": c2["company_id"], "plan": "start"}}}}
+    ev = {"id": "evt_exp_" + s, "type": "checkout.session.expired", "livemode": False, "data": {"object": {"id": s, "livemode": False, "metadata": {"company_id": c2["company_id"], "plan": "start"}}}}
     assert post_hook(client, ev).json().get("released") is True
     assert client.get("/api/billing/subscription", headers=h2).json()["pending_checkouts"] == []
 
@@ -1435,7 +1438,7 @@ def test_positive_proof_paths_release_and_listing_gaps_do_not(client, owner, str
     FAKE_STRIPE["fail"]["replay_exc"] = stripe.APIConnectionError("x"); FAKE_STRIPE["fail"]["list_empty"] = True
     assert _checkout(client, h, "start").status_code == 409
     lock = _lock_of(c); sid = next(iter(FAKE_STRIPE["sessions"]))
-    ev = {"id": "evt_exp_att", "type": "checkout.session.expired", "data": {"object": {"id": sid, "metadata": {"company_id": c["company_id"], "plan": "start", "attempt_id": lock["attempt_id"]}}}}
+    ev = {"id": "evt_exp_att", "type": "checkout.session.expired", "livemode": False, "data": {"object": {"id": sid, "livemode": False, "metadata": {"company_id": c["company_id"], "plan": "start", "attempt_id": lock["attempt_id"]}}}}
     assert post_hook(client, ev).json().get("released") is True and _lock_of(c) is None
     assert any(a["actor"] == "webhook:checkout.session.expired" for a in _db(lambda d: d.checkout_audit.find({"attempt_id": lock["attempt_id"]}).to_list(50)))
     # b) a listagem encontra a sessão e ela está «expired» → prova positiva
@@ -1530,3 +1533,171 @@ def test_painting_company_gets_neutral_catalog_texts_and_real_company_data(clien
         props = client.post(f"/api/budgets/{b.json()['id']}/generate-proposals", headers=c["headers"]).json()
         assert ("elétricos e de telecomunicações" in props[0]["description"]) is electric
         assert props[0]["items"][0]["unit"] == "m²"
+
+
+
+# ══ Lançamento: flag de NOVOS checkouts + modo Stripe explícito + clientes antigos ═══════════════════════════════
+def _legacy_company(client, tag, subscription, **extra):
+    """Empresa 'antiga': substitui o documento subscription por um estado do modelo anterior (sem ativar nada)."""
+    c = register(client, tag)
+    _db(lambda d: d.companies.update_one({"id": c["company_id"]}, {"$set": {"subscription": subscription, **extra}}))
+    return c
+
+
+def _sub_of(c):
+    return _db(lambda d: d.companies.find_one({"id": c["company_id"]}, {"_id": 0, "subscription": 1}))["subscription"]
+
+
+def test_new_checkouts_closed_by_default_even_with_valid_keys_and_mode(client, monkeypatch, stripe_on):
+    monkeypatch.delenv("CHECKOUT_ENABLED", raising=False)
+    c = register(client, "gate-off"); h = c["headers"]
+    plans = client.get("/api/billing/plans").json()
+    assert plans["online_payments_enabled"] is False and plans["payments_reconciliation_enabled"] is True
+    assert plans["activation"] == "administrative"
+    r = client.post("/api/billing/create-checkout-session", json={"plan_id": "start"}, headers=h)
+    assert r.status_code == 503 and r.json()["detail"]["code"] == "new_checkouts_disabled"
+    assert FAKE_STRIPE["calls"] == 0 and not stripe_on          # o Stripe nem foi contactado
+    for v in ("", "false", "0", "yes", "on", "TRUEISH"):
+        monkeypatch.setenv("CHECKOUT_ENABLED", v)
+        assert client.post("/api/billing/create-checkout-session", json={"plan_id": "start"}, headers=h).status_code == 503, v
+    for v in ("true", "1", " TRUE "):
+        monkeypatch.setenv("CHECKOUT_ENABLED", v)
+        assert client.get("/api/billing/plans").json()["online_payments_enabled"] is True, v
+
+
+@pytest.mark.parametrize("env", [
+    {"STRIPE_MODE": None},                                   # modo não configurado
+    {"STRIPE_MODE": "producao"},                             # valor inválido
+    {"STRIPE_MODE": "live"},                                 # chave de teste com modo live
+    {"STRIPE_MODE": "test", "STRIPE_SECRET_KEY": "sk_live_fake_never_used"},   # chave live com modo test
+    {"STRIPE_MODE": "test", "STRIPE_SECRET_KEY": "chave_sem_prefixo"},         # modo nunca deduzido de uma chave opaca
+    {"STRIPE_WEBHOOK_SECRET": None},
+])
+def test_invalid_stripe_config_keeps_everything_closed(client, monkeypatch, stripe_on, env):
+    for k, v in env.items():
+        monkeypatch.delenv(k, raising=False) if v is None else monkeypatch.setenv(k, v)
+    c = register(client, "badcfg"); h = c["headers"]
+    assert client.get("/api/billing/plans").json()["online_payments_enabled"] is False
+    assert client.get("/api/billing/plans").json()["payments_reconciliation_enabled"] is False
+    assert client.post("/api/billing/create-checkout-session", json={"plan_id": "start"}, headers=h).status_code == 503
+    assert post_hook(client, paid_event("cs_test_x", c["company_id"], "start", 1590)).status_code == 503
+    assert FAKE_STRIPE["calls"] == 0
+
+
+def test_turning_new_checkouts_off_never_blocks_confirmation_reconciliation_or_expiration(client, monkeypatch, stripe_on):
+    a = register(client, "inflight-paid"); b = register(client, "inflight-exp"); d = register(client, "inflight-cancel")
+    sa_ = _checkout(client, a["headers"], "start").json()["session_id"]
+    sb_ = _checkout(client, b["headers"], "start").json()["session_id"]
+    sd_ = _checkout(client, d["headers"], "start").json()["session_id"]
+    monkeypatch.delenv("CHECKOUT_ENABLED")                                       # desliga SÓ as compras novas
+    assert client.post("/api/billing/create-checkout-session", json={"plan_id": "start"}, headers=a["headers"]).status_code == 503
+    # 1) confirmação: o webhook assinado do pagamento já iniciado ativa o plano
+    r = _pay(client, a, sa_, "start")
+    assert r.status_code == 200 and r.json().get("activated") == "start"
+    assert client.get("/api/billing/entitlements", headers=a["headers"]).json()["plan"] == "start"
+    assert client.get("/api/billing/subscription", headers=a["headers"]).json()["subscription"]["activated"] is True
+    # 2) expiração: o evento libera a reserva
+    ev = {"id": "evt_e", "type": "checkout.session.expired", "livemode": False, "data": {"object": {"id": sb_, "livemode": False,
+          "metadata": {"company_id": b["company_id"], "plan": "start"}}}}
+    assert post_hook(client, ev).status_code == 200
+    assert _db(lambda x: x.checkout_locks.count_documents({"company_id": b["company_id"]})) == 0
+    # 3) reconciliação e cancelamento continuam operacionais
+    assert client.post("/api/billing/verify-checkout", json={"plan_id": "start"}, headers=d["headers"]).status_code == 200
+    r = client.post("/api/billing/cancel-checkout", json={"plan_id": "start"}, headers=d["headers"])
+    assert r.status_code == 200 and r.json()["canceled"] == ["start"]
+    assert FAKE_STRIPE["status"][sd_] == "expired"
+
+
+def test_webhook_rejects_event_or_session_of_the_wrong_mode_and_changes_nothing(client, stripe_on):
+    c = register(client, "mode-wh"); sid = _checkout(client, c["headers"], "start").json()["session_id"]
+    base = paid_event(sid, c["company_id"], "start", 1590)
+    wrong_event = {**base, "livemode": True}
+    wrong_session = {**base, "data": {"object": {**base["data"]["object"], "livemode": True}}}
+    no_event_mode = {k: v for k, v in base.items() if k != "livemode"}
+    no_session_mode = {**base, "data": {"object": {k: v for k, v in base["data"]["object"].items() if k != "livemode"}}}
+    string_mode = {**base, "livemode": "false"}
+    for ev in (wrong_event, wrong_session, no_event_mode, no_session_mode, string_mode):
+        assert post_hook(client, ev).status_code == 400
+    assert _db(lambda d: d.stripe_payments.count_documents({"company_id": c["company_id"]})) == 0
+    assert client.get("/api/billing/subscription", headers=c["headers"]).json()["subscription"]["activated"] is False
+    expired_wrong = {"id": "evt_x", "type": "checkout.session.expired", "livemode": True,
+                     "data": {"object": {"id": sid, "livemode": False, "metadata": {"company_id": c["company_id"], "plan": "start"}}}}
+    assert post_hook(client, expired_wrong).status_code == 400
+    assert _db(lambda d: d.checkout_locks.count_documents({"company_id": c["company_id"]})) == 1   # reserva intacta
+    assert post_hook(client, base).status_code == 200                                              # o evento certo continua a funcionar
+
+
+def test_live_mode_accepts_only_live_events(client, monkeypatch, stripe_on):
+    monkeypatch.setenv("STRIPE_MODE", "live"); monkeypatch.setenv("STRIPE_SECRET_KEY", "rk_live_fake_never_used")
+    FAKE_STRIPE["livemode"] = True
+    c = register(client, "live-ok"); sid = _checkout(client, c["headers"], "start").json()["session_id"]
+    test_ev = paid_event(sid, c["company_id"], "start", 1590)                      # livemode False num ambiente live
+    assert post_hook(client, test_ev).status_code == 400
+    live_ev = {**test_ev, "livemode": True, "data": {"object": {**test_ev["data"]["object"], "livemode": True}}}
+    assert post_hook(client, live_ev).json().get("activated") == "start"
+
+
+def test_session_of_wrong_mode_is_never_proof_and_never_handed_to_the_customer(client, stripe_on):
+    c = register(client, "mode-sess"); h = c["headers"]
+    FAKE_STRIPE["livemode"] = True                                                 # o Stripe devolve sessões do modo errado
+    r = client.post("/api/billing/create-checkout-session", json={"plan_id": "start"}, headers=h)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "checkout_creation_unconfirmed"
+    assert "checkout.stripe.test" not in r.text
+    assert _db(lambda d: d.checkout_locks.count_documents({"company_id": c["company_id"]})) == 1   # reserva conservada
+    # a reconciliação/cancelamento com sessão de outro modo nunca liberta por «prova»
+    sid = next(iter(FAKE_STRIPE["sessions"]))
+    _db(lambda d: d.checkout_locks.update_many({"company_id": c["company_id"]}, {"$set": {"session_id": sid, "state": "open"}}))
+    FAKE_STRIPE["status"][sid] = "expired"
+    assert client.post("/api/billing/verify-checkout", json={"plan_id": "start"}, headers=h).status_code == 200
+    r = client.post("/api/billing/cancel-checkout", json={"plan_id": "start"}, headers=h)
+    assert r.status_code == 409
+    assert _db(lambda d: d.checkout_locks.count_documents({"company_id": c["company_id"]})) == 1
+
+
+LEGACY_STATES = {
+    "sem_subscricao": None,
+    "pending_plan": {"plan": None, "status": "pending_plan"},
+    "pro_past_due": {"plan": "pro", "status": "past_due", "current_period_end": "2099-01-01T00:00:00+00:00"},
+    "complete_canceled": {"plan": "enterprise", "status": "canceled"},
+    "pro_ativo_sem_fim": {"plan": "professional", "status": "active"},
+    "pro_ativo_valido": {"plan": "pro", "status": "active", "current_period_end": "2099-01-01T00:00:00+00:00"},
+    "alias_starter_ativo": {"plan": "starter", "status": "active"},
+}
+
+
+@pytest.mark.parametrize("flag", ["off", "on"])
+def test_legacy_companies_get_no_access_by_assumption_and_nothing_is_changed(client, monkeypatch, stripe_on, flag):
+    if flag == "off":
+        monkeypatch.delenv("CHECKOUT_ENABLED")
+    expected = {   # (ativado, plano efetivo, dashboard acessível)
+        "sem_subscricao": (False, "start", False), "pending_plan": (False, "start", False),
+        "pro_past_due": (False, "start", False), "complete_canceled": (False, "start", False),
+        "pro_ativo_sem_fim": (True, "start", True),      # sem data de fim: nunca acesso pago por omissão (Start)
+        "pro_ativo_valido": (True, "pro", True), "alias_starter_ativo": (True, "start", True),
+    }
+    for name, sub in LEGACY_STATES.items():
+        c = _legacy_company(client, f"legacy-{flag}-{name}", sub) if sub is not None else register(client, f"legacy-{flag}-{name}")
+        if sub is None:
+            _db(lambda d: d.companies.update_one({"id": c["company_id"]}, {"$unset": {"subscription": ""}}))
+        before = _db(lambda d: d.companies.find_one({"id": c["company_id"]}, {"_id": 0}))
+        ent = client.get("/api/billing/entitlements", headers=c["headers"]).json()
+        activated, plan, reachable = expected[name]
+        assert ent["activated"] is activated and ent["plan"] == plan, name
+        r = client.get("/api/dashboard/overview", headers=c["headers"])
+        assert (r.status_code != 402) is reachable, (name, r.status_code)
+        # consultar/listar/tentar de novo não ativa nada nem altera a empresa
+        client.get("/api/billing/subscription", headers=c["headers"]); client.get("/api/billing/plans")
+        client.post("/api/billing/verify-checkout", json={"plan_id": "start"}, headers=c["headers"])
+        after = _db(lambda d: d.companies.find_one({"id": c["company_id"]}, {"_id": 0}))
+        assert after.get("subscription") == before.get("subscription"), name
+        if flag == "off" and not activated:   # sem compra online e sem ativação manual: continua sem acesso
+            assert client.post("/api/billing/create-checkout-session", json={"plan_id": "start"}, headers=c["headers"]).status_code == 503
+
+
+def test_unactivated_legacy_company_can_only_be_activated_by_payment_or_explicit_superadmin_action(client, owner, stripe_on):
+    c = _legacy_company(client, "legacy-pay", {"plan": "pro", "status": "past_due"})
+    assert client.get("/api/dashboard/overview", headers=c["headers"]).status_code == 402
+    r = client.post("/api/billing/request-activation", json={"plan_id": "start"}, headers=c["headers"])   # só um PEDIDO
+    assert client.get("/api/dashboard/overview", headers=c["headers"]).status_code == 402
+    assert activate(client, owner, c["company_id"], "start").status_code == 200                           # ação explícita
+    assert client.get("/api/dashboard/overview", headers=c["headers"]).status_code != 402

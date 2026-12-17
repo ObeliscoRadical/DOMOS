@@ -28,6 +28,8 @@ from typing import Optional
 
 from pymongo.errors import DuplicateKeyError
 
+from stripe_config import livemode_ok
+
 logger = logging.getLogger(__name__)
 
 GROUP = {"start": "start", "pro": "extra", "complete": "extra"}
@@ -117,6 +119,8 @@ async def check_session(stripe, api_key: str, session_id: str, close: bool = Fal
     """
     try:
         s = await asyncio.to_thread(stripe.checkout.Session.retrieve, session_id, api_key=api_key)
+        if not livemode_ok(s):
+            return "unknown", {"error": "stripe_mode_mismatch"}     # sessão de outro modo: nunca é prova
         status = s["status"]
     except Exception as e:
         logger.error("Stripe retrieve falhou (%s): estado incerto", type(e).__name__)
@@ -131,12 +135,14 @@ async def check_session(stripe, api_key: str, session_id: str, close: bool = Fal
         return "open", {"status": status}
     try:
         r = await asyncio.to_thread(stripe.checkout.Session.expire, session_id, api_key=api_key)
-        if r["status"] == "expired":
+        if livemode_ok(r) and r["status"] == "expired":
             return "terminal_unpaid", {"status": "expired", "closed_by": "us"}
     except Exception as e:
         logger.error("Stripe expire falhou (%s): estado incerto", type(e).__name__)
     try:   # o fecho pode ter falhado porque o pagamento entrou: reconsultar
         s = await asyncio.to_thread(stripe.checkout.Session.retrieve, session_id, api_key=api_key)
+        if not livemode_ok(s):
+            return "unknown", {"error": "stripe_mode_mismatch"}
         if s["status"] == "expired":
             return "terminal_unpaid", {"status": "expired"}
         if s["status"] == "complete":
@@ -199,8 +205,15 @@ async def save_session(raw_db, lock_id_: str, attempt_id: str, session) -> None:
     await raw_db.checkout_locks.update_one({"_id": lock_id_}, {"$set": {"state": "ready", "session_id": sid, "url": url}})
 
 
+class StripeModeMismatch(Exception):
+    """A sessão devolvida pelo Stripe não está no modo configurado: resultado tratado como indeterminado."""
+
+
 async def create_session(stripe, api_key: str, params: dict, idempotency_key: str):
-    return await asyncio.to_thread(lambda: stripe.checkout.Session.create(api_key=api_key, idempotency_key=idempotency_key, **params))
+    s = await asyncio.to_thread(lambda: stripe.checkout.Session.create(api_key=api_key, idempotency_key=idempotency_key, **params))
+    if not livemode_ok(s):
+        raise StripeModeMismatch("modo da sessão criada não corresponde ao STRIPE_MODE")
+    return s
 
 
 async def _find_by_attempt(stripe, api_key: str, att: dict):
@@ -220,6 +233,8 @@ async def _find_by_attempt(stripe, api_key: str, att: dict):
             for s in data:
                 try:
                     if s["metadata"]["attempt_id"] == att["attempt_id"]:
+                        if not livemode_ok(s):
+                            return None, False      # sessão de outro modo: não é prova, reconciliação incompleta
                         return s, True
                 except (KeyError, TypeError):
                     continue

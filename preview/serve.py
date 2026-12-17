@@ -44,6 +44,8 @@ os.environ.update({
     "ADMIN_EMAIL": OWNER_EMAIL, "ADMIN_PASSWORD": OWNER_PASS,                       # backends antigos
     "BOOTSTRAP_ADMIN": "true", "BOOTSTRAP_ADMIN_EMAIL": OWNER_EMAIL, "BOOTSTRAP_ADMIN_PASSWORD": OWNER_PASS,
     "STRIPE_SECRET_KEY": "sk_test_preview_fake_never_sent", "STRIPE_WEBHOOK_SECRET": WHSEC,
+    # Configuração de TESTE explícita da prévia (em produção nada disto vem por omissão):
+    "STRIPE_MODE": "test", "CHECKOUT_ENABLED": "true",
     "STRIPE_PUBLISHABLE_KEY": "pk_test_preview_fake",
     "FRONTEND_URL": ORIGIN, "CORS_ORIGINS": ORIGIN, "EMERGENT_LLM_KEY": "preview-fake-key",
     # canais de saída FALSOS: ativam o código de envio, mas tudo é capturado localmente (ver OUTBOX)
@@ -169,7 +171,7 @@ def _fake_create(**kw):
     FAKE_SESSIONS[sid] = kw
     FAKE_STATUS[sid] = "open"
     sess = {"id": sid, "url": f"{ORIGIN}/__preview__/checkout/{sid}", "status": "open",
-            "metadata": kw.get("metadata") or {}, "created": int(time.time())}
+            "metadata": kw.get("metadata") or {}, "created": int(time.time()), "livemode": False}
     FAKE_IDEM[key] = {"body": body, "session": sess, "error": None}
     if mode == "lost_response":   # criada, mas a resposta perde-se
         raise stripe.APIConnectionError("resposta perdida (simulado)")
@@ -182,14 +184,14 @@ def _fake_list(**kw):
     data = []
     for sid in (FAKE_SESSIONS if not FAKE_FAIL["list_empty"] else []):    # listagem vazia/incompleta não prova nada
         data.append({"id": sid, "url": f"{ORIGIN}/__preview__/checkout/{sid}", "status": FAKE_STATUS[sid],
-                     "metadata": FAKE_SESSIONS[sid].get("metadata") or {}, "created": 0})
+                     "metadata": FAKE_SESSIONS[sid].get("metadata") or {}, "created": 0, "livemode": False})
     return {"data": data, "has_more": False}
 
 
 def _fake_retrieve(sid, **kw):
     if FAKE_FAIL["retrieve"]:
         raise RuntimeError("falha simulada ao consultar")
-    return {"id": sid, "status": FAKE_STATUS[sid]}
+    return {"id": sid, "status": FAKE_STATUS[sid], "livemode": False}
 
 
 def _fake_expire(sid, **kw):
@@ -198,7 +200,7 @@ def _fake_expire(sid, **kw):
     if FAKE_STATUS[sid] != "open":
         raise RuntimeError("sessão não está aberta")
     FAKE_STATUS[sid] = "expired"
-    return {"id": sid, "status": "expired"}
+    return {"id": sid, "status": "expired", "livemode": False}
 
 if STRIPE_MODE == "cli":
     _CLI_ADAPTER.install()
@@ -260,8 +262,8 @@ async def fake_pay(sid: str, force: int = 0):
         return JSONResponse({"detail": f"sessão {FAKE_STATUS.get(sid)}"}, status_code=410)
     FAKE_STATUS[sid] = "complete"
     amount = kw["line_items"][0]["price_data"]["unit_amount"]
-    ev = {"id": "evt_" + sid, "object": "event", "type": "checkout.session.completed",
-          "data": {"object": {"id": sid, "object": "checkout.session", "payment_status": "paid",
+    ev = {"id": "evt_" + sid, "object": "event", "type": "checkout.session.completed", "livemode": False,
+          "data": {"object": {"id": sid, "object": "checkout.session", "payment_status": "paid", "livemode": False,
                               "amount_total": amount, "currency": "eur", "metadata": kw["metadata"]}}}
     payload = json.dumps(ev).encode()
     t = int(time.time())

@@ -48,7 +48,8 @@ export default function PlanosPage() {
   const [subData, setSubData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(null);
-  const [payOn, setPayOn] = useState(false);
+  const [payOn, setPayOn] = useState(false);          // há compra NOVA (CHECKOUT_ENABLED no servidor)
+  const [reconOn, setReconOn] = useState(false);        // verificar/cancelar compras já iniciadas (independente da flag)
   const [pending, setPending] = useState([]);   // compras em aberto (retomar / cancelar / a confirmar)
 
   const fetchData = useCallback(async () => {
@@ -56,6 +57,7 @@ export default function PlanosPage() {
       const [plansRes, subRes] = await Promise.all([api.get('/billing/plans'), api.get('/billing/subscription')]);
       setPlans(plansRes.data?.plans || []);
       setPayOn(Boolean(plansRes.data?.online_payments_enabled));
+      setReconOn(Boolean(plansRes.data?.payments_reconciliation_enabled));
       setSubData(subRes.data);
       setPending(subRes.data?.pending_checkouts || []);
       trackEvent('plan_viewed', subRes.data?.subscription?.plan, null);
@@ -180,7 +182,7 @@ export default function PlanosPage() {
     const isStartBase = plan.id === 'start';
     const mine = pending.find((p) => p.plan === plan.id);
     const otherExtra = !isStartBase ? pending.find((p) => p.plan !== plan.id && p.plan !== 'start') : null;
-    if (payOn && mine && ['paid_pending', 'uncertain', 'creating'].includes(mine.state)) {
+    if (reconOn && mine && ['paid_pending', 'uncertain', 'creating'].includes(mine.state)) {
       return (
         <div data-testid={`pending-${plan.id}`} className="space-y-2">
           <Button data-testid={`recheck-${plan.id}`} variant="outline" disabled={!!busy} onClick={() => verifyPending(plan.id)} className="w-full h-12 rounded-xl border-zinc-700 text-zinc-200">
@@ -201,7 +203,7 @@ export default function PlanosPage() {
         </div>
       );
     }
-    if (payOn && mine) {
+    if (reconOn && mine) {
       return (
         <div data-testid={`pending-${plan.id}`} className="space-y-2">
           <Button data-testid={`resume-${plan.id}`} disabled={!!busy} onClick={() => requestActivation(plan.id)}
@@ -214,7 +216,7 @@ export default function PlanosPage() {
         </div>
       );
     }
-    if (payOn && otherExtra) {
+    if (reconOn && otherExtra) {
       return (
         <div data-testid={`blocked-by-pending-${plan.id}`} className="space-y-2">
           <Button disabled className="w-full h-12 rounded-xl font-black text-sm bg-zinc-800 text-zinc-500">Comprar</Button>
