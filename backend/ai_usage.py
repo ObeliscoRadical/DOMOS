@@ -49,7 +49,7 @@ async def log_ai_usage(
     details: Optional[str] = None,
 ):
     """Regista uma chamada de IA na coleção ai_usage_logs."""
-    if not raw_db or not company_id:
+    if raw_db is None or not company_id:
         return
 
     costs = calculate_token_cost(model, prompt_tokens, completion_tokens)

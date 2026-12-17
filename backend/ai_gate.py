@@ -47,7 +47,7 @@ async def has_ai_module(raw_db, company_id: Optional[str], module_key: str) -> b
 
 async def require_ai_module(user: Dict[str, Any], module_key: str, raw_db=None) -> None:
     """Lança 403 se a empresa do utilizador não tiver o módulo de IA no plano efetivo."""
-    raw = raw_db or _raw_db
+    raw = raw_db if raw_db is not None else _raw_db
     if raw is None:
         raise HTTPException(status_code=503, detail="Autorização de IA indisponível")
     if module_key not in AI_MODULES:
