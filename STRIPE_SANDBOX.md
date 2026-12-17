@@ -11,21 +11,57 @@ Base: branch de revisão `claude/vibrant-davinci-dt8hof`. Tudo corre **na sua m�
 - **Checkout:** `POST /api/billing/create-checkout-session` (modo `payment`, EUR, pagamento único). A chave usada precisa de **Checkout Sessions: Write** (criar, consultar, listar e expirar sessões — o código faz as quatro operações para reconciliar compras).
 - **Retorno:** `FRONTEND_URL/planos?checkout=success|cancel` (a prévia define `FRONTEND_URL` = origem local).
 
-## Como correr (reprodutível)
-Num terminal seu (as chaves nunca passam pelo chat nem ficam em ficheiros):
+## Pré-requisitos (iMac)
+- Python 3.11+, Node 20+, npm, Git; Stripe CLI (`brew install stripe/stripe-cli/stripe`).
+- Uma **conta sandbox do Stripe isolada** (a `obelisco-payments`): tem chaves, clientes e webhooks próprios, separados da conta live. Nunca use `--live` nem chaves `sk_live_`/`rk_live_` (o script e a prévia recusam-nas).
+- Nenhuma chave em ficheiros, em argumentos de linha de comandos (ficam no histórico) ou no chat: só no terminal, via pedido sem eco.
+
+## Ordem segura (3 terminais; 1 → 2 → 3, sem saltar)
+**0. Uma vez — clonar e verificar (sem chaves, sem rede para o Stripe)**
 ```bash
-# Terminal A — Stripe CLI (uma vez: stripe login, conta Obelisco, modo de teste/sandbox «obelisco-payments»)
-stripe listen --forward-to http://127.0.0.1:8001/api/billing/webhook   # mostra o whsec_… (guarde-o só no terminal)
-```
-```bash
-# Terminal B — Domus local (pede as chaves sem eco; recusa sk_live_/rk_live_)
 git clone --branch claude/vibrant-davinci-dt8hof https://github.com/ObeliscoRadical/DOMOS.git domos-sandbox
-cd domos-sandbox && git checkout e082c62 && bash preview/run-sandbox.sh   # e082c62 já inclui o modo sandbox; commits seguintes só mexem em documentação
+cd domos-sandbox
+bash preview/sandbox-preflight.sh
+(cd preview/e2e && npm i playwright && npx playwright install chromium)
 ```
+O `preflight` confirma branch, árvore limpa, versões, porta livre, Stripe CLI e que o terminal não tem chaves live. Resolva todos os «FALTA» antes de continuar.
+
+**1. Terminal A — autenticar na conta SANDBOX e abrir o listener (primeiro)**
 ```bash
-# Terminal C — passo a passo guiado (abre o navegador; cartão de teste 4242 4242 4242 4242)
-cd preview/e2e && npm i playwright && BASE=http://127.0.0.1:8001 node sandbox-checkout.js start pro complete
+stripe login
+stripe config --list
+stripe listen --forward-to http://127.0.0.1:8001/api/billing/webhook --events checkout.session.completed,checkout.session.async_payment_succeeded,checkout.session.expired
 ```
+- No `stripe login`, o navegador pede para autorizar: escolha a conta/sandbox **obelisco-payments** (não a conta live). Confirme em `stripe config --list` que o `account_id` é o do sandbox (o mesmo que o Dashboard mostra em modo de teste) e que não aparece nada de live.
+- O `stripe listen` imprime `Ready! … Your webhook signing secret is whsec_…`. **Esse `whsec_` é do listener e é diferente do segredo de um endpoint do Dashboard.** Deixe o terminal aberto; mostra cada evento reencaminhado e a resposta HTTP (esperado 200). Enquanto a app não estiver em cima aparecem erros de ligação: é normal, só importam depois do passo 2.
+- Se precisar de rever o segredo: `stripe listen --print-secret` (mostra-o só no seu terminal).
+
+**2. Terminal B — arrancar o Domus local (a seguir ao listener)**
+```bash
+cd domos-sandbox
+bash preview/run-sandbox.sh
+```
+O script pede, sem eco, `STRIPE_SECRET_KEY` (a chave **de teste** do sandbox: `sk_test_…` ou restrita `rk_test_…` com *Checkout Sessions: Write*; Dashboard do sandbox → Developers → API keys) e `STRIPE_WEBHOOK_SECRET` (o `whsec_…` do passo 1). Na primeira vez instala dependências e compila o front (alguns minutos). Está pronto quando aparecer «DOMOS API iniciada».
+```bash
+curl -s http://127.0.0.1:8001/__sandbox__/status    # sem chaves; deve mostrar "sandbox": true e "stripe_key_mode": "test"
+```
+
+**3. Terminal C — teste guiado (só depois de B pronto)**
+```bash
+cd domos-sandbox/preview/e2e
+BASE=http://127.0.0.1:8001 node sandbox-checkout.js start pro complete
+```
+Abre o navegador; no Checkout do Stripe use o cartão de teste `4242 4242 4242 4242`, data futura, CVC `123`. O script espera o `checkout.session.completed` encaminhado pelo listener e verifica a ativação automática (Start sem IA, Pro 4 módulos, Complete 8) e que `needs_review` fica a 0. Cada plano é pago uma vez, com cartões de teste: nenhuma cobrança real.
+
+**Encerrar:** `Ctrl+C` em C, B e A (por esta ordem). A base é em memória: reiniciar apaga as empresas fictícias (as sessões de teste ficam só no sandbox do Stripe).
+
+## Se algo falhar
+- `SANDBOX recusado…` → chave não é de teste ou `whsec_` em falta.
+- Checkout não abre / 409 `checkout_creation_unconfirmed` → chave sem permissão *Checkout Sessions: Write* ou sem rede para `api.stripe.com`; a compra fica reservada de propósito (use «Verificar de novo» na página de Planos; não cria outra cobrança).
+- Pago mas não ativa → o `stripe listen` não está a reencaminhar para a **mesma porta**, ou o `whsec_` colado é de outro listener; veja a resposta HTTP no Terminal A (400 = segredo errado, 503 = app sem segredo).
+- Porta 8001 ocupada → `PORT=8002 bash preview/run-sandbox.sh` e `--forward-to http://127.0.0.1:8002/…` e `BASE=http://127.0.0.1:8002`.
+
+## Verificações adicionais (opcionais)
 - Estado seguro (sem chaves): `http://127.0.0.1:8001/__sandbox__/status` (modo, rota, eventos aceites, contadores de pagamentos e `needs_review`).
 - Auto-teste da rota do webhook sem falar com o Stripe: `STRIPE_WEBHOOK_SECRET=whsec_… BASE=http://127.0.0.1:8001 node preview/e2e/sandbox-webhook-selftest.js`.
 - Idempotência real: `stripe events resend evt_…` e confirmar que `stripe_payments` não aumenta.
