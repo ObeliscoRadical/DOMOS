@@ -76,3 +76,35 @@ Com segredos fictícios locais: arranque em modo sandbox, recusa sem chaves / co
 2. `STRIPE_WEBHOOK_SECRET` (`whsec_…`) do `stripe listen` acima.
 3. Executar o passo C e anotar: redirecionamento para `checkout.stripe.com` com `cs_test_…`, ativação automática, `needs_review == 0`, reenvio idempotente.
 Fica de fora, como combinado: endpoint de webhook no Dashboard (exige URL pública), produção e Render, repasses para o Santander (confirmar no painel; não foram presumidos).
+
+
+---
+
+## Opção B — QA local com a sessão OAuth da Stripe CLI (sem copiar chaves)
+
+Para quem já fez `stripe login` **na conta sandbox** e não quer colocar chaves no Terminal. Vive só em `preview/`
+(`stripe_cli_adapter.py`, `run-cli-sandbox.sh`, modo `PREVIEW_STRIPE=cli` em `serve.py`); nenhum módulo de produção muda,
+e a Opção A (SDK, `PREVIEW_STRIPE=sandbox`, `run-sandbox.sh`) continua igual.
+
+**Como funciona:** o servidor local executa `stripe checkout sessions create|retrieve|list|expire` (com `--idempotency domus-checkout-<attempt_id>`)
+e `stripe get /v1/account`, com `STRIPE_*` removido do ambiente do subprocesso (assim nenhuma chave de ambiente substitui o OAuth).
+O segredo de assinatura vem de `stripe listen --print-secret` e fica só em memória; o webhook local valida a assinatura real do listener.
+
+**Salvaguardas:** exige confirmar o ID do sandbox (`acct_…`) e recusa se `stripe get /v1/account` devolver outro; nunca usa `--live` nem `--api-key`;
+sem túneis nem dados reais; recusa qualquer objeto com `livemode` verdadeiro; recusa arrancar se existir `STRIPE_SECRET_KEY/API_KEY/WEBHOOK_SECRET` no ambiente;
+nenhuma credencial em argumentos, saída ou registos (mensagens da CLI passam por redação); erros ambíguos (tempo limite, saída ilegível, 5xx) são «indeterminados» —
+o comportamento de não libertar a reserva mantém-se.
+
+**Ordem:**
+1. Terminal A: `stripe config --list` (confirmar projeto) e `stripe listen --forward-to http://127.0.0.1:8001/api/billing/webhook --events checkout.session.completed,checkout.session.async_payment_succeeded,checkout.session.expired`
+2. Terminal B: `STRIPE_SANDBOX_ACCOUNT_ID=acct_… bash preview/run-cli-sandbox.sh` (se omitir, pergunta o ID — não é segredo). Opcional: `STRIPE_CLI_PATH`, `STRIPE_CLI_PROJECT`.
+3. Terminal C: `cd preview/e2e && BASE=http://127.0.0.1:8001 node sandbox-checkout.js start pro complete`
+
+**Pressuposto a verificar:** o `whsec_` de `listen --print-secret` é o mesmo do listener em execução. Se o webhook devolver 400 no listener, o segredo diverge — pare e reporte.
+
+**Testes do adaptador (CLI falsa, sem rede):** `preview/.venv/bin/python -m pytest preview/tests -q` — cobre sintaxe dos parâmetros, idempotência
+(repetição devolve a mesma sessão; corpo diferente → `IdempotencyError`), retrieve/list com paginação/expire, mapeamento de erros e classificação definitivo/indeterminado,
+recusa de `livemode`, ID de conta errado, ausência de `--live/--api-key/STRIPE_*`, sem segredos na saída, e arranque ponta a ponta de `serve.py` com webhook assinado.
+
+> **Aviso:** este teste via CLI **não substitui validar a configuração do SDK de produção** (variáveis de ambiente, chave restrita com Checkout Sessions Write,
+> versão da API, `STRIPE_WEBHOOK_SECRET` do endpoint real). A Opção A é a que exercita o caminho de código de produção. Dados de payout (Santander) continuam por confirmar no dashboard.

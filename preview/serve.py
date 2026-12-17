@@ -23,9 +23,11 @@ WHSEC = "whsec_preview_local_only"
 
 # Modo SANDBOX (opt-in): Stripe REAL em modo de teste, o resto continua fictício/isolado (Mongo em memória, IA e
 # canais de saída falsos). As chaves vêm do ambiente da PESSOA que corre (nunca do chat nem do repositório).
-SANDBOX = os.environ.get("PREVIEW_STRIPE") == "sandbox"
+STRIPE_MODE = os.environ.get("PREVIEW_STRIPE", "")          # "" (simulado) | "sandbox" (SDK + chaves de teste) | "cli" (Stripe CLI/OAuth)
+SANDBOX = STRIPE_MODE in ("sandbox", "cli")
+_CLI = {"path": os.environ.get("STRIPE_CLI_PATH", "stripe"), "acct": os.environ.get("STRIPE_SANDBOX_ACCOUNT_ID", ""), "project": os.environ.get("STRIPE_CLI_PROJECT", "")}
 _SB = {}
-if SANDBOX:
+if STRIPE_MODE == "sandbox":
     _sk, _wh = os.environ.get("STRIPE_SECRET_KEY", ""), os.environ.get("STRIPE_WEBHOOK_SECRET", "")
     if not _sk.startswith(("sk_test_", "rk_test_")):
         sys.exit("SANDBOX recusado: STRIPE_SECRET_KEY em falta ou não é de TESTE (tem de começar por sk_test_ ou rk_test_). Chaves live são sempre recusadas.")
@@ -50,6 +52,14 @@ os.environ.update({
     "VAPID_PRIVATE_KEY": "preview-fake", "VAPID_PUBLIC_KEY": "preview-fake-public",
 })
 os.environ.update(_SB)              # sandbox: só as duas variáveis do Stripe de TESTE, validadas acima
+_CLI_ADAPTER = None
+if STRIPE_MODE == "cli":            # QA local via Stripe CLI (sessão OAuth já existente): nada de chaves aqui
+    sys.path.insert(0, str(HERE))
+    from stripe_cli_adapter import CliAdapter
+    _CLI_ADAPTER = CliAdapter(_CLI["path"], _CLI["acct"], project=_CLI["project"])
+    _CLI_ADAPTER.verify_account()                              # recusa se o ID não for o do sandbox confirmado
+    os.environ["STRIPE_WEBHOOK_SECRET"] = _CLI_ADAPTER.webhook_secret()   # segredo real do listener, só em memória
+    os.environ["STRIPE_SECRET_KEY"] = "sk_test_cli_adapter_placeholder_never_used"   # o código exige «alguma» chave; o adaptador nunca a usa
 
 import motor.motor_asyncio as _motor
 from mongomock_motor import AsyncMongoMockClient
@@ -190,7 +200,9 @@ def _fake_expire(sid, **kw):
     FAKE_STATUS[sid] = "expired"
     return {"id": sid, "status": "expired"}
 
-if not SANDBOX:   # em sandbox o SDK real fala com o Stripe de TESTE
+if STRIPE_MODE == "cli":
+    _CLI_ADAPTER.install()
+elif not SANDBOX:   # em sandbox o SDK real fala com o Stripe de TESTE
     stripe.checkout.Session.create = staticmethod(_fake_create)
     stripe.checkout.Session.retrieve = staticmethod(_fake_retrieve)
     stripe.checkout.Session.expire = staticmethod(_fake_expire)
@@ -207,7 +219,7 @@ async def sandbox_status():
     if not SANDBOX:
         return JSONResponse({"sandbox": False, "stripe": "simulado localmente"})
     raw = server.raw_db
-    return {"sandbox": True, "stripe_key_mode": "test", "webhook_secret_configured": True,
+    return {"sandbox": True, "stripe_key_mode": "test", "transport": "stripe-cli-oauth" if STRIPE_MODE == "cli" else "sdk", "webhook_secret_configured": True,
             "webhook_url_local": f"{ORIGIN}/api/billing/webhook",
             "events_accepted": ["checkout.session.completed", "checkout.session.async_payment_succeeded", "checkout.session.expired"],
             "events_ignored_with_200": "qualquer outro tipo",
@@ -394,5 +406,5 @@ if __name__ == "__main__":
     import uvicorn
     print(f"\n  Prévia Domus (TESTE, dados fictícios) → {ORIGIN}\n  Super Admin: {OWNER_EMAIL} / {OWNER_PASS}\n")
     if SANDBOX:
-        print(f"  MODO SANDBOX: Stripe REAL em modo de teste (nunca live).\n  Webhook local: {ORIGIN}/api/billing/webhook   Estado: {ORIGIN}/__sandbox__/status\n")
+        print(f"  MODO SANDBOX ({'Stripe CLI/OAuth' if STRIPE_MODE == 'cli' else 'SDK com chaves de teste'}): Stripe REAL em modo de teste (nunca live).\n  Webhook local: {ORIGIN}/api/billing/webhook   Estado: {ORIGIN}/__sandbox__/status\n")
     uvicorn.run(StripCSP(app), host="127.0.0.1", port=PORT, log_level="warning")
