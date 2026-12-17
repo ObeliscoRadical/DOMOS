@@ -18,6 +18,7 @@ from test_recovery_and_demo_ai import ENV_OK, _enable, clean_env  # noqa: F401
 import ai_limits
 import demo_ai
 import nvidia_demo
+import ocr_local
 import emergentintegrations.llm.chat as llm_chat
 
 # Implementações REAIS capturadas na importação (o fixture autouse fake_llm substitui-as durante cada teste).
@@ -57,8 +58,6 @@ def nv(monkeypatch, clean_env):
         return state["handler"](req)
     monkeypatch.setattr(nvidia_demo, "_transport", httpx.MockTransport(handle))
     _enable(monkeypatch, **{"DEMO_AI_MAX_CALLS_PER_DEMO": "30", "DEMO_AI_MAX_COST_EUR_PER_DEMO": "1.00", "DEMO_AI_GLOBAL_DAILY_CALLS": "200", **NV_ENV})
-    monkeypatch.setattr(nvidia_demo, "ocr_available", lambda: False)
-    monkeypatch.setattr(nvidia_demo.shutil, "which", lambda n: None)
     return state
 
 
@@ -132,29 +131,56 @@ def test_valid_response_and_usage_parsing():
 
 
 # ── texto local de documentos: o modelo nunca recebe binário ──────────────────
-def test_pdf_text_is_extracted_locally_and_scanned_pdf_is_refused(tmp_path, monkeypatch):
-    monkeypatch.setattr(nvidia_demo.shutil, "which", lambda n: None)
-    ok, bad, img = tmp_path / "a.pdf", tmp_path / "b.pdf", tmp_path / "c.png"
-    ok.write_bytes(_text_pdf()); bad.write_bytes(_blank_pdf()); img.write_bytes(PNG)
+NO_OCR = {"images": False, "scanned_pdf": False}
+HAS_OCR = ocr_local.available()["scanned_pdf"]
+needs_ocr = pytest.mark.skipif(not HAS_OCR, reason="tesseract/pypdfium2 não instalados neste ambiente")
+
+
+def _invoice_png():
+    from PIL import Image, ImageDraw, ImageFont
+    f = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 28)
+    img = Image.new("RGB", (1100, 300), "white"); d = ImageDraw.Draw(img)
+    for i, t in enumerate(["Fatura FT 2026/001  Fornecedor Ficticio Lda  NIF 500000000", "Descrição: Instalação de cabo 3x2.5 (20 m)", "Total 160,00 EUR   IVA 23%"]):
+        d.text((30, 40 + 60 * i), t, font=f, fill="black")
+    buf = io.BytesIO(); img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _scanned_pdf():
+    from PIL import Image
+    buf = io.BytesIO(); Image.open(io.BytesIO(_invoice_png())).save(buf, format="PDF")
+    return buf.getvalue()
+
+
+def test_pdf_text_is_extracted_locally_without_ocr(tmp_path, monkeypatch):
+    monkeypatch.setattr(ocr_local, "available", lambda: NO_OCR)
+    ok = tmp_path / "a.pdf"; ok.write_bytes(_text_pdf())
     text, origin = nvidia_demo.extract_document_text(str(ok), "application/pdf")
     assert origin == "pdf_text" and "Fornecedor Ficticio" in text and "160,00" in text
-    with pytest.raises(nvidia_demo.NvidiaError, match="digitalizado"):
+
+
+def test_without_ocr_installed_images_and_scanned_pdfs_are_refused_clearly(tmp_path, monkeypatch):
+    monkeypatch.setattr(ocr_local, "available", lambda: NO_OCR)
+    bad, img = tmp_path / "b.pdf", tmp_path / "c.png"
+    bad.write_bytes(_blank_pdf()); img.write_bytes(PNG)
+    with pytest.raises(nvidia_demo.NvidiaError, match="não está instalado"):
         nvidia_demo.extract_document_text(str(bad), "application/pdf")
-    with pytest.raises(nvidia_demo.NvidiaError, match="OCR local"):
+    with pytest.raises(nvidia_demo.NvidiaError, match="não está instalado"):
         nvidia_demo.extract_document_text(str(img), "image/png")
-    with pytest.raises(nvidia_demo.NvidiaError):
-        nvidia_demo.extract_document_text(str(img), "application/zip")
+    z = tmp_path / "d.zip"; z.write_bytes(b"PK\x03\x04" + b"0" * 64)
+    with pytest.raises(nvidia_demo.NvidiaError, match="Formato"):
+        nvidia_demo.extract_document_text(str(z), "application/zip")
 
 
-def test_local_ocr_is_used_for_images_only_when_the_binary_exists(tmp_path, monkeypatch):
-    img = tmp_path / "c.png"; img.write_bytes(PNG)
-    monkeypatch.setattr(nvidia_demo.shutil, "which", lambda n: "/usr/bin/tesseract")
-
-    class R:
-        returncode = 0
-        stdout = "Fatura fictícia Fornecedor Lda total 160,00 EUR IVA 23 por cento".encode()
-    monkeypatch.setattr(nvidia_demo.subprocess, "run", lambda *a, **k: R())
-    assert nvidia_demo.extract_document_text(str(img), "image/png")[1] == "ocr_local"
+@needs_ocr
+def test_ocr_reads_images_and_scanned_pdfs_into_text_only(tmp_path):
+    img, pdf = tmp_path / "f.png", tmp_path / "f.pdf"
+    img.write_bytes(_invoice_png()); pdf.write_bytes(_scanned_pdf())
+    t1, o1 = nvidia_demo.extract_document_text(str(img), "image/png")
+    t2, o2 = nvidia_demo.extract_document_text(str(pdf), "application/pdf")
+    assert (o1, o2) == ("ocr_image", "ocr_pdf")
+    for t in (t1, t2):
+        assert "Fornecedor" in t and "160,00" in t and isinstance(t, str)
 
 
 # ── os 8 módulos em NVIDIA: fluxo completo, sem OpenAI/Gemini, sem binário ────
@@ -202,17 +228,43 @@ def test_each_module_reaches_nvidia_only_with_text(client, owner, nv, module):
 
 
 @pytest.mark.parametrize("module", sorted(IMAGE_CALLS))
-def test_images_without_local_ocr_are_refused_before_any_request(client, owner, nv, module):
+def test_images_without_local_ocr_are_refused_before_any_request(client, owner, nv, monkeypatch, module):
+    monkeypatch.setattr(ocr_local, "available", lambda: NO_OCR)
     d, h = _demo(client, owner)
     r = IMAGE_CALLS[module](client, h)
     assert len(SEEN) == 0 and LLMSpy.calls == 0                                          # nada enviado à NVIDIA nem a outro fornecedor
-    assert "OCR local" in r.text and "error" in r.text.lower() or r.status_code >= 400          # recusa clara (o módulo devolve o erro, sem resultado inventado)
+    assert "OCR" in r.text and "instalado" in r.text                                      # recusa clara; nenhum resultado inventado
 
 
-def test_scanned_pdf_is_refused_without_request(client, owner, nv):
+def test_scanned_pdf_without_ocr_is_refused_without_request(client, owner, nv, monkeypatch):
+    monkeypatch.setattr(ocr_local, "available", lambda: NO_OCR)
     d, h = _demo(client, owner)
     r = _post_file(client, "/api/invoices/extract", "f.pdf", _blank_pdf(), "application/pdf", h)
-    assert len(SEEN) == 0 and LLMSpy.calls == 0 and "digitalizado" in r.text
+    assert len(SEEN) == 0 and LLMSpy.calls == 0 and "OCR" in r.text
+
+
+@needs_ocr
+@pytest.mark.parametrize("module", sorted(IMAGE_CALLS))
+def test_image_modules_send_only_ocr_text_to_nvidia(client, owner, nv, module):
+    png = _invoice_png()
+    d, h = _demo(client, owner)
+    url = {"despesas_ia": "/api/expenses/extract", "faturas_ia": "/api/invoices/extract", "importacao_faturas_stock_ia": "/api/materials/import-invoice/extract"}[module]
+    r = _post_file(client, url, "f.png", png, "image/png", h)
+    assert r.status_code not in (401, 402, 403, 413, 429, 503) and len(SEEN) == 1 and LLMSpy.calls == 0
+    raw = SEEN[0].content
+    body = json.loads(raw)
+    assert all(isinstance(m["content"], str) for m in body["messages"])
+    assert "Fornecedor" in body["messages"][-1]["content"] and "OCR" in body["messages"][-1]["content"]
+    assert b"\x89PNG" not in raw and b"PNG" not in raw and "base64" not in raw.decode() and "data:image" not in raw.decode()
+
+
+@needs_ocr
+def test_scanned_pdf_reaches_nvidia_as_text_only(client, owner, nv):
+    d, h = _demo(client, owner)
+    r = _post_file(client, "/api/invoices/extract", "f.pdf", _scanned_pdf(), "application/pdf", h)
+    assert r.status_code not in (401, 402, 403, 413, 429, 503) and len(SEEN) == 1
+    raw = SEEN[0].content.decode()
+    assert "160,00" in raw and "%PDF" not in raw and "base64" not in raw
 
 
 def test_cfo_runs_on_nvidia_with_server_built_context_only(client, owner, nv):
