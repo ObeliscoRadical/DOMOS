@@ -84,11 +84,6 @@ class CheckoutInput(BaseModel):
     plan_id: str
 
 
-class ActivationRequestInput(BaseModel):
-    plan_id: str
-    note: Optional[str] = None
-
-
 class DowngradeInput(BaseModel):
     target_plan: str = PLAN_START
     reason: Optional[str] = None
@@ -140,7 +135,7 @@ def create_billing_router(db, get_current_user):
             "renewal": "manual",
             "online_payments_enabled": new_checkouts_enabled(),      # há botão de compra nova
             "payments_reconciliation_enabled": payments_enabled(),    # verificar/cancelar compras já iniciadas
-            "activation": "stripe" if new_checkouts_enabled() else "administrative",
+            "activation": "stripe" if new_checkouts_enabled() else "closed",
         }
 
     @billing_router.get("/subscription")
@@ -158,8 +153,6 @@ def create_billing_router(db, get_current_user):
                 "current_period_end": ent["period_end"],
                 "days_left": ent["days_left"],
                 "auto_renew": False,
-                "activation_requested_at": sub.get("activation_requested_at"),
-                "activation_requested_plan": sub.get("activation_requested_plan"),
             },
             "plan": next(p for p in public_plans() if p["id"] == ent["plan"]),
             "plans": public_plans(),
@@ -181,34 +174,6 @@ def create_billing_router(db, get_current_user):
         await _log_event(user.get("company_id"), user, input.event_name[:60], input.target_plan,
                          input.source_feature, input.metadata)
         return {"success": True}
-
-    @billing_router.post("/request-activation")
-    async def request_activation(input: ActivationRequestInput, user=Depends(get_current_user)):
-        """Regista (apenas) o pedido de ativação. Não cobra, não envia emails, não contacta ninguém."""
-        _refuse_demo(user)
-        if user.get("role") != "admin":
-            raise HTTPException(status_code=403, detail="Apenas o administrador da empresa pode pedir a ativação")
-        plan_id = normalize_plan_name(input.plan_id)
-        if plan_id not in (PLAN_START, PLAN_PRO, PLAN_COMPLETE):
-            raise HTTPException(status_code=400, detail="Plano inválido")
-        company = await _company_for(user)
-        if company.get("is_demo"):
-            raise HTTPException(status_code=403, detail={"code": "demo_no_purchase", "message": "Uma demonstração não tem compras."})
-        eff = resolve_effective_plan(company.get("subscription"))
-        if plan_id == PLAN_START and eff["activated"]:
-            raise HTTPException(status_code=400, detail="O Domus Start já está ativo (pagamento único).")
-        if plan_id != PLAN_START and not eff["activated"]:
-            raise HTTPException(status_code=400, detail="Ative primeiro o Domus Start (pagamento único). Pro e Complete só podem ser pedidos depois.")
-        now = datetime.now(timezone.utc).isoformat()
-        await db.raw.companies.update_one(
-            {"id": company["id"]},
-            {"$set": {"subscription.activation_requested_at": now,
-                      "subscription.activation_requested_plan": plan_id}},
-        )
-        await _log_event(company["id"], user, "activation_requested", plan_id, None,
-                         {"note": (input.note or "")[:300]})
-        return {"success": True, "plan": plan_id,
-                "message": "Pedido registado. A ativação é feita pela equipa Domus; não foi efetuada qualquer cobrança."}
 
     @billing_router.post("/create-checkout-session")
     async def create_checkout_session(input: CheckoutInput, user=Depends(get_current_user)):

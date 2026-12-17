@@ -109,7 +109,6 @@ export default function PlanosPage() {
   const activated = Boolean(sub.activated);
   const currentPlan = activated ? sub.plan : null;       // plano efetivo (Start após expirar)
   const expired = Boolean(sub.expired) && !isDemo;
-  const requestedPlan = sub.activation_requested_plan;
   const required = searchParams.get('required') === 'true' && !activated && !isDemo;
 
   const errText = (err, fallback) => {
@@ -125,19 +124,18 @@ export default function PlanosPage() {
     setTimeout(() => navigate('/login?modo=registo&origem=demo', { replace: true }), 0);
   };
 
+  // Compra: abre SEMPRE o Checkout do Stripe. Não existe pedido manual nem alternativa pública: se o checkout
+  // não estiver disponível ou não devolver link, mostra-se o erro e nada é registado. O plano só é ativado
+  // pelo servidor depois de o Stripe confirmar o pagamento (webhook assinado).
   const requestActivation = async (planId) => {
-    if (busy || isDemo) return;   // impede cliques/ações simultâneas: o servidor também retoma a mesma sessão
+    if (busy || isDemo || !payOn) return;   // impede cliques simultâneos; o servidor também retoma a mesma sessão
     setBusy(planId);
     try {
-      if (payOn) {
-        const { data: co } = await api.post('/billing/create-checkout-session', { plan_id: planId });
-        if (co?.url) { window.location.assign(co.url); return; }
-      }
-      const { data } = await api.post('/billing/request-activation', { plan_id: planId });
-      toast.success(data?.message || 'Pedido registado.');
-      await fetchData();
+      const { data: co } = await api.post('/billing/create-checkout-session', { plan_id: planId });
+      if (co?.url) { window.location.assign(co.url); return; }
+      toast.error('Não foi possível abrir o pagamento. Tente novamente dentro de instantes.');
     } catch (err) {
-      toast.error(errText(err, 'Não foi possível registar o pedido.'));
+      toast.error(errText(err, 'Não foi possível abrir o pagamento.'));
       await fetchData();   // o estado da compra em aberto pode ter mudado
     } finally {
       setBusy(null);
@@ -265,11 +263,13 @@ export default function PlanosPage() {
           <div data-testid={`current-${plan.id}`} className="flex items-center justify-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 py-3 text-sm font-bold text-emerald-300">
             <ShieldCheck size={16} /> Plano atual · termina a {fmtDate(sub.current_period_end)}
           </div>
-          {pendingUI(plan) || (
+          {pendingUI(plan) || (payOn ? (
             <Button data-testid={`renew-${plan.id}`} variant="outline" disabled={!!busy} onClick={() => requestActivation(plan.id)} className="w-full rounded-xl border-zinc-700 text-zinc-200">
-              {busy === plan.id ? <Loader2 className="h-4 w-4 animate-spin" /> : (payOn ? 'Renovar por 30 dias' : 'Pedir renovação (manual)')}
+              {busy === plan.id ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Renovar por 30 dias'}
             </Button>
-          )}
+          ) : (
+            <p data-testid={`sales-closed-${plan.id}`} className="text-center text-xs text-zinc-400">Renovações indisponíveis de momento.</p>
+          ))}
         </div>
       );
     }
@@ -302,15 +302,21 @@ export default function PlanosPage() {
     }
     const pendingNode = pendingUI(plan);
     if (pendingNode) return pendingNode;
-    const alreadyAsked = !payOn && requestedPlan === plan.id;
+    if (!payOn) {
+      return (
+        <div data-testid={`sales-closed-${plan.id}`} className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-3 text-center text-xs text-zinc-400">
+          Compras indisponíveis de momento. Não é registado nenhum pedido.
+        </div>
+      );
+    }
     return (
       <Button
         data-testid={`request-${plan.id}`}
-        disabled={!!busy || alreadyAsked}
+        disabled={!!busy}
         onClick={() => requestActivation(plan.id)}
         className={`w-full h-12 rounded-xl font-black text-sm ${plan.is_popular ? 'bg-yellow-400 text-zinc-950 hover:bg-yellow-500' : 'bg-zinc-800 text-white hover:bg-zinc-700'}`}
       >
-        {busy === plan.id ? <Loader2 className="h-4 w-4 animate-spin" /> : alreadyAsked ? 'Pedido registado' : expired && plan.id === sub.stored_plan ? (payOn ? 'Renovar' : 'Pedir renovação') : (payOn ? 'Comprar' : 'Pedir ativação')}
+        {busy === plan.id ? <Loader2 className="h-4 w-4 animate-spin" /> : expired && plan.id === sub.stored_plan ? 'Renovar' : 'Comprar'}
       </Button>
     );
   };
@@ -483,7 +489,7 @@ export default function PlanosPage() {
       <div className="mx-auto max-w-3xl space-y-2 text-center text-xs text-zinc-500" data-testid="plans-footnotes">
         <p>O Pro e o Complete são alternativas adicionais ao Start: não se acumulam entre si. Pode escolher um deles por período de 30 dias.</p>
         <p>Ao fim dos 30 dias, mantém o acesso Start e todos os seus dados. A renovação é sempre manual.</p>
-        <p>{isDemo ? 'Nesta demonstração não há compras nem pedidos de ativação.' : payOn ? 'O pagamento é feito em segurança no Stripe e o plano é ativado automaticamente. Não há renovação automática.' : 'Nesta versão não há pagamentos online: o pedido regista o seu interesse e a ativação é feita pela equipa Domus.'}</p>
+        <p>{isDemo ? 'Nesta demonstração não há compras.' : payOn ? 'O pagamento é feito em segurança no Stripe e o plano só é ativado depois de o Stripe confirmar o pagamento. Não há renovação automática.' : 'As compras estão indisponíveis de momento.'}</p>
         {!isDemo && activated && currentPlan !== 'start' && !expired && (
           <p>
             <button data-testid="back-to-start" onClick={backToStart} disabled={busy === 'downgrade'} className="underline hover:text-zinc-300">

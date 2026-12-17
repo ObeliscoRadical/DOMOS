@@ -96,7 +96,7 @@ def test_demo_user_is_tenant_admin_with_complete_plan_but_no_global_role_and_no_
     assert client.post("/api/companies", json={"name": "Outra"}, headers=h).status_code == 403
     # sem compra, cobrança ou conversão
     assert client.post("/api/billing/create-checkout-session", json={"plan_id": "start"}, headers=h).status_code in (403, 503)
-    assert client.post("/api/billing/request-activation", json={"plan_id": "pro"}, headers=h).status_code in (400, 403)
+    assert client.post("/api/billing/request-activation", json={"plan_id": "pro"}, headers=h).status_code in (400, 403, 404, 405)
     r = activate(client, owner, d["company_id"], "pro", 30)
     assert r.status_code == 403
     assert _db(lambda x: x.companies.find_one({"id": d["company_id"]}))["demo"]["expires_at"] == d["expires_at"]
