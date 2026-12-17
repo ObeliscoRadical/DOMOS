@@ -662,6 +662,30 @@ def post_hook(client, event, secret=WHSEC):
     return client.post("/api/billing/webhook", content=payload, headers=headers)
 
 
+def test_start_only_checkout_keeps_extras_and_aliases_out(client, owner, stripe_on, monkeypatch):
+    monkeypatch.setenv("CHECKOUT_ALLOWED_PLANS", "start")
+    plans = client.get("/api/billing/plans").json()
+    assert plans["online_payments_enabled"] is True
+    assert {p["id"]: p["checkout_available"] for p in plans["plans"]} == {
+        "start": True, "pro": False, "complete": False,
+    }
+    new = register(client, "start-only-new")
+    active = company_with(client, owner, "start")
+    checkout = "/api/billing/create-checkout-session"
+    for company in (new, active):
+        for alias in ("pro", "professional", "complete", "enterprise", "master"):
+            r = client.post(checkout, json={"plan_id": alias}, headers=company["headers"])
+            assert r.status_code == 403 and r.json()["detail"]["code"] == "checkout_plan_unavailable", r.text
+    assert not stripe_on
+    for alias in ("start", "starter", "basico"):
+        r = client.post(checkout, json={"plan_id": alias}, headers=new["headers"])
+        assert r.status_code == 200, r.text
+    assert len(stripe_on) == 1
+    assert stripe_on[0]["line_items"][0]["price_data"]["unit_amount"] == 1590
+    assert client.post(checkout, json={"plan_id": "unexpected"}, headers=new["headers"]).status_code == 400
+    assert client.post(checkout, json={"plan_id": "start"}, headers=active["headers"]).status_code == 400
+
+
 def test_stripe_checkout_uses_server_prices_and_admin_only(client, owner, stripe_on):
     c = register(client, "stripe1")
     h = c["headers"]

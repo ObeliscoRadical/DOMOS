@@ -25,6 +25,7 @@ from pydantic import BaseModel
 from entitlements import (
     AI_MODULES,
     PLANS_METADATA,
+    PLAN_ALIASES,
     PLAN_START,
     PLAN_PRO,
     PLAN_COMPLETE,
@@ -54,6 +55,19 @@ def new_checkouts_enabled() -> bool:
     return new_checkouts_open()
 
 
+def _checkout_plan_allowlist():
+    raw = os.getenv("CHECKOUT_ALLOWED_PLANS")
+    if raw is None:
+        return None  # absence preserves the existing checkout behaviour
+    return {PLAN_ALIASES[value] for part in raw.split(",")
+            if (value := part.strip().lower()) in PLAN_ALIASES}
+
+
+def plan_checkout_available(plan_id: str) -> bool:
+    allowed = _checkout_plan_allowlist()
+    return new_checkouts_enabled() and (allowed is None or plan_id in allowed)
+
+
 def expected_amount_cents(plan_id: str) -> int:
     return int(round(PLANS_METADATA[plan_id]["price"] * 100))
 
@@ -69,7 +83,8 @@ def public_plans() -> list:
             {"key": k, "name": AI_MODULES[k]["name"], "benefit": AI_MODULES[k]["benefit"]}
             for k in meta["ai_modules"]
         ]
-        plans.append({**meta, "ai_module_details": modules, "ai_modules_count": len(modules)})
+        plans.append({**meta, "ai_module_details": modules, "ai_modules_count": len(modules),
+                      "checkout_available": plan_checkout_available(plan_id)})
     return plans
 
 
@@ -184,12 +199,17 @@ def create_billing_router(db, get_current_user):
         if not new_checkouts_enabled():
             raise HTTPException(status_code=503, detail={"code": "new_checkouts_disabled",
                                 "message": "Os pagamentos online não estão disponíveis neste momento."})
-        plan_id = normalize_plan_name(input.plan_id)
+        allowed = _checkout_plan_allowlist()
+        plan_id = (normalize_plan_name(input.plan_id) if allowed is None
+                   else PLAN_ALIASES.get((input.plan_id or "").strip().lower()))
         if plan_id not in (PLAN_START, PLAN_PRO, PLAN_COMPLETE):
             raise HTTPException(status_code=400, detail="Plano inválido")
         company = await _company_for(user)
         if company.get("is_demo"):
             raise HTTPException(status_code=403, detail={"code": "demo_no_purchase", "message": "Uma demonstração não tem compras."})
+        if allowed is not None and plan_id not in allowed:
+            raise HTTPException(status_code=403, detail={"code": "checkout_plan_unavailable",
+                                "message": "A compra ou renovação deste plano não está disponível de momento."})
         eff = resolve_effective_plan(company.get("subscription"))
         if plan_id == PLAN_START and eff["activated"]:
             raise HTTPException(status_code=400, detail="O Domus Start já está ativo (pagamento único).")

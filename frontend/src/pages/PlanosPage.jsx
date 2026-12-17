@@ -128,7 +128,7 @@ export default function PlanosPage() {
   // não estiver disponível ou não devolver link, mostra-se o erro e nada é registado. O plano só é ativado
   // pelo servidor depois de o Stripe confirmar o pagamento (webhook assinado).
   const requestActivation = async (planId) => {
-    if (busy || isDemo || !payOn) return;   // impede cliques simultâneos; o servidor também retoma a mesma sessão
+    if (busy || isDemo || !payOn || plans.find((plan) => plan.id === planId)?.checkout_available === false) return;   // impede cliques simultâneos; o servidor também retoma a mesma sessão
     setBusy(planId);
     try {
       const { data: co } = await api.post('/billing/create-checkout-session', { plan_id: planId });
@@ -226,7 +226,7 @@ export default function PlanosPage() {
     if (reconOn && mine) {
       return (
         <div data-testid={`pending-${plan.id}`} className="space-y-2">
-          <Button data-testid={`resume-${plan.id}`} disabled={!!busy} onClick={() => requestActivation(plan.id)}
+          <Button data-testid={`resume-${plan.id}`} disabled={!!busy || !payOn || plan.checkout_available === false} onClick={() => requestActivation(plan.id)}
             className={`w-full h-12 rounded-xl font-black text-sm ${plan.is_popular ? 'bg-yellow-400 text-zinc-950 hover:bg-yellow-500' : 'bg-zinc-800 text-white hover:bg-zinc-700'}`}>
             {busy === plan.id ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Retomar pagamento'}
           </Button>
@@ -263,7 +263,7 @@ export default function PlanosPage() {
           <div data-testid={`current-${plan.id}`} className="flex items-center justify-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 py-3 text-sm font-bold text-emerald-300">
             <ShieldCheck size={16} /> Plano atual · termina a {fmtDate(sub.current_period_end)}
           </div>
-          {pendingUI(plan) || (payOn ? (
+          {pendingUI(plan) || (payOn && plan.checkout_available !== false ? (
             <Button data-testid={`renew-${plan.id}`} variant="outline" disabled={!!busy} onClick={() => requestActivation(plan.id)} className="w-full rounded-xl border-zinc-700 text-zinc-200">
               {busy === plan.id ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Renovar por 30 dias'}
             </Button>
@@ -295,14 +295,16 @@ export default function PlanosPage() {
             <Lock size={16} /> Bloqueado
           </div>
           <p data-testid={`locked-reason-${plan.id}`} className="text-center text-xs text-zinc-400">
-            Disponível depois de ativar o Domus Start (15,90 €, pagamento único).
+            {payOn && plan.checkout_available === false
+              ? 'Este plano não está à venda de momento.'
+              : 'Disponível depois de ativar o Domus Start (15,90 €, pagamento único).'}
           </p>
         </div>
       );
     }
     const pendingNode = pendingUI(plan);
     if (pendingNode) return pendingNode;
-    if (!payOn) {
+    if (!payOn || plan.checkout_available === false) {
       return (
         <div data-testid={`sales-closed-${plan.id}`} className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-3 text-center text-xs text-zinc-400">
           Compras indisponíveis de momento. Não é registado nenhum pedido.
