@@ -469,6 +469,9 @@ def create_billing_router(db, get_current_user):
         if etype == "checkout.session.expired":  # sessão fechada/expirada no Stripe: liberta a reserva
             obj = event["data"]["object"]
             md = obj.get("metadata") or {}
+            if md.get("domos_diagnostic") == "true":   # sessão do diagnóstico de execução única (stripe_diagnostic.py): só regista a entrega
+                import stripe_diagnostic                # (sem company_id/plan: nunca toca em planos nem reservas)
+                return {"received": True, "diagnostic": await stripe_diagnostic.record_expired_event(db.raw, event)}
             cid, pl = md.get("company_id"), normalize_plan_name(md.get("plan") or "")
             if cid and obj.get("id") and md.get("plan"):
                 await guard.release(db.raw, cid, pl, obj["id"], "expired", md.get("attempt_id"), "webhook:checkout.session.expired")
