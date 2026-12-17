@@ -5413,6 +5413,9 @@ async def startup():
     # Eliminação das demonstrações terminadas (idempotente; o acesso já é recusado pelo servidor mesmo sem este job)
     from demo_tenants import run_demo_janitor
     app.state.demo_janitor = asyncio.create_task(run_demo_janitor(raw_db))
+    # Diagnóstico Stripe de execução única (opt-in por STRIPE_DIAGNOSTIC_RUN_ID; sem a variável não faz nada)
+    from stripe_diagnostic import schedule_if_requested
+    app.state.stripe_diagnostic = schedule_if_requested(raw_db)
     # Start Telegram bot scheduler (commands + payment reminders)
     from telegram_scheduler import run_telegram_scheduler
     asyncio.create_task(run_telegram_scheduler(db))
