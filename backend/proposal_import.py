@@ -9,6 +9,7 @@ O commit final é feito pelo cliente chamando os endpoints já existentes:
 - POST /api/budgets
 - POST /api/budgets/{id}/generate-proposals
 """
+from ai_limits import llm_key
 from fastapi import APIRouter, HTTPException, Depends, UploadFile, File
 from pathlib import Path
 import os
@@ -77,7 +78,7 @@ Responde APENAS com JSON válido."""
 
 
 async def _extract_via_llm(file_path: Path) -> dict:
-    api_key = os.environ.get("EMERGENT_LLM_KEY", "")
+    api_key = llm_key()
     if not api_key:
         return {"error": "EMERGENT_LLM_KEY not set"}
 

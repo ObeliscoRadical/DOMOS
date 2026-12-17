@@ -3,6 +3,7 @@ Bank Statement Analysis module.
 Uploads bank statements (CSV/Excel/OFX), uses AI to categorize transactions,
 detects recurring payments, projects cash flow, and estimates Portuguese taxes (IRC).
 """
+from ai_limits import llm_key
 from fastapi import APIRouter, HTTPException, Depends, UploadFile, File, Request
 from pydantic import BaseModel
 from typing import Optional, List
@@ -79,7 +80,7 @@ async def _parse_pdf(content: bytes, filename: str) -> list:
     """Parse PDF bank statement using AI (Gemini) to extract transactions."""
     from emergentintegrations.llm.chat import LlmChat, UserMessage, FileContentWithMimeType
 
-    api_key = os.environ.get("EMERGENT_LLM_KEY", "")
+    api_key = llm_key()
     if not api_key:
         raise ValueError("EMERGENT_LLM_KEY não configurada para leitura de PDF.")
 
@@ -341,7 +342,7 @@ async def _ai_categorize_batch(transactions: list, company_name: str = "Empresa"
     """Use AI to categorize transactions in batch."""
     try:
         from emergentintegrations.llm.chat import LlmChat, UserMessage
-        EKEY = os.environ.get("EMERGENT_LLM_KEY")
+        EKEY = llm_key("EMERGENT_LLM_KEY", None)
         if not EKEY:
             return transactions
 

@@ -3,6 +3,7 @@ Módulo de Faturação / Cobrança.
 Gere faturas emitidas, pagamentos e lembretes manuais (wa.me).
 Inclui extracção IA (Gemini 2.5 Pro) de faturas via upload de PDF/imagem.
 """
+from ai_limits import llm_key
 from fastapi import APIRouter, HTTPException, Depends, UploadFile, File
 from pydantic import BaseModel
 from typing import Optional, List
@@ -27,7 +28,7 @@ invoices_router = APIRouter(prefix="/api/invoices", tags=["invoices"])
 
 async def extract_invoice_data(file_path: Path, mime_type: str) -> dict:
     """Use Gemini 2.5 Pro to extract structured data from a PT invoice (emitida)."""
-    api_key = os.environ.get("EMERGENT_LLM_KEY", "")
+    api_key = llm_key()
     if not api_key:
         return {"error": "EMERGENT_LLM_KEY not set"}
 

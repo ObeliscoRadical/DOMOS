@@ -7,6 +7,7 @@ Funcionalidades:
 - Associacao a obra especifica (centro de custo)
 - Dashboard mensal: total gasto, por categoria, por obra
 """
+from ai_limits import llm_key
 from fastapi import APIRouter, HTTPException, Depends, UploadFile, File, Form, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -101,7 +102,7 @@ class ExpenseUpdate(BaseModel):
 
 async def extract_invoice_data(file_path: Path, mime_type: str) -> dict:
     """Use Gemini to extract structured data from a PT invoice."""
-    api_key = os.environ.get("EMERGENT_LLM_KEY", "")
+    api_key = llm_key()
     if not api_key:
         return {"error": "EMERGENT_LLM_KEY not set"}
 
@@ -1384,7 +1385,7 @@ def create_expenses_router(db, get_current_user):
         """Re-categorize all expenses using AI (keyword matching + LLM fallback).
         Only touches expenses with category 'Outros' or missing type."""
         await require_ai_module(user, "despesas_ia")
-        api_key = os.environ.get("EMERGENT_LLM_KEY", "")
+        api_key = llm_key()
 
         all_exp = await db.expenses.find({}, {"_id": 0}).to_list(5000)
         updated = 0

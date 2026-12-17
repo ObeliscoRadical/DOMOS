@@ -78,6 +78,13 @@ def build_event(company_id: str, module_key: str, outcome: str, plan: Optional[s
     now = demo_core.now_utc()
     decl = MODULE_MODELS.get(module_key, {"provider": "desconhecido", "model": "desconhecido"})
     est = ESTIMATE_TOKENS.get(module_key)
+    nvidia_cfg = None
+    if is_demo:    # demonstração em modo NVIDIA: o fornecedor/modelo reais são os da NVIDIA (nunca os declarados para os fluxos pagos)
+        import ai_limits, nvidia_demo
+        _lim = ai_limits.DEMO_AI_CALL_LIMITS.get()
+        if _lim is not None and _lim.get("provider") == "nvidia":
+            nvidia_cfg = nvidia_demo.config()
+            decl = {"provider": "nvidia", "model": (nvidia_cfg or {}).get("model", "desconhecido")}
     ev = {
         "id": str(uuid.uuid4()),
         "at": now.isoformat(),
@@ -98,7 +105,11 @@ def build_event(company_id: str, module_key: str, outcome: str, plan: Optional[s
     if ev["outcome"] == "allowed" and est:
         ev.update(tokens_source="estimated", prompt_tokens=est["prompt"], completion_tokens=est["completion"],
                   estimate_profile=ESTIMATE_PROFILE_VERSION)
-        ev.update(compute_cost(ev["model"], est["prompt"], est["completion"], "estimated"))
+        if nvidia_cfg is not None or ev["provider"] == "nvidia":
+            c = nvidia_demo.cost_eur(est["prompt"], est["completion"]) if nvidia_cfg else None
+            ev.update(cost_status="estimated" if c is not None else "unknown", cost_eur=c)
+        else:
+            ev.update(compute_cost(ev["model"], est["prompt"], est["completion"], "estimated"))
     else:
         ev.update(cost_status="not_applicable" if ev["outcome"] != "allowed" else "unknown", cost_eur=None)
     return ev

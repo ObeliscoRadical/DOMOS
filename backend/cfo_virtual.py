@@ -1,3 +1,4 @@
+from ai_limits import llm_key
 from datetime import datetime, timezone, timedelta
 from collections import defaultdict
 from typing import Optional, List
@@ -451,7 +452,7 @@ def _fallback_analysis(context: dict) -> dict:
 async def _run_llm_json(system_prompt: str, user_prompt: str) -> dict:
     from emergentintegrations.llm.chat import LlmChat, UserMessage, TextDelta, StreamDone
 
-    api_key = os.environ.get("EMERGENT_LLM_KEY", "")
+    api_key = llm_key()
     if not api_key:
         raise HTTPException(status_code=500, detail="EMERGENT_LLM_KEY não configurada para o CFO Virtual.")
 

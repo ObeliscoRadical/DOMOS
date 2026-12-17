@@ -1,3 +1,4 @@
+from ai_limits import llm_key as _ai_llm_key
 from pathlib import Path
 from dotenv import load_dotenv
 load_dotenv(Path(__file__).parent / '.env')
@@ -2945,7 +2946,7 @@ async def save_custom_item(input: SaveCustomItemInput, user=Depends(get_current_
 @api_router.post("/price-lookup")
 async def price_lookup(input: PriceLookupRequest, user=Depends(get_current_user)):
     await require_ai_module(user, "orcamentos_ia")
-    llm_key = os.environ.get("EMERGENT_LLM_KEY")
+    llm_key = _ai_llm_key("EMERGENT_LLM_KEY", None)
     if not llm_key:
         raise HTTPException(status_code=500, detail="Chave LLM nao configurada")
 

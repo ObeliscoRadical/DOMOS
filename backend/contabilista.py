@@ -2,6 +2,7 @@
 Módulo Contabilista IA.
 Cálculos fiscais portugueses 2026 + chat IA (Gemini) para dúvidas de contabilidade.
 """
+from ai_limits import llm_key
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
 from typing import List, Optional
@@ -65,7 +66,7 @@ def create_contabilista_router(db, get_current_user):
     async def chat(input: ChatRequest, user=Depends(get_current_user)):
         """Chat com contabilista IA (Gemini). Não streaming — resposta única."""
         await require_ai_module(user, "contabilista_ia", db.raw)
-        api_key = os.environ.get("EMERGENT_LLM_KEY", "")
+        api_key = llm_key()
         if not api_key:
             raise HTTPException(status_code=500, detail="EMERGENT_LLM_KEY não configurada")
 

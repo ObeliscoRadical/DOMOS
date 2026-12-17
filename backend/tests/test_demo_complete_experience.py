@@ -127,7 +127,7 @@ def test_provider_calls_in_a_demo_carry_output_and_time_ceilings(client, owner, 
     monkeypatch.setattr(llm_chat.LlmChat, "send_message", spy)
     d, h = _demo_ai(client, owner, clean_env)
     assert client.post("/api/contabilista/chat", json={"session_id": "s", "message": "x"}, headers=h).status_code == 200
-    assert seen["limits"] == {"max_output_tokens": 4096, "timeout_s": 60, "max_input_chars": 300000, "max_calls": 1, "used": 0}
+    assert seen["limits"] == {"max_output_tokens": 4096, "timeout_s": 60, "max_input_chars": 300000, "max_calls": 1, "used": 0, "module": "contabilista_ia"}
     # cliente normal: sem limites impostos pela demo
     seen.clear()
     c = company_with(client, owner, "pro")

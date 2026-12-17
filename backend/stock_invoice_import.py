@@ -13,6 +13,7 @@ Fluxo:
   6. Backend aplica: cria materials novos, soma qty no stock, atualiza preço se aceite,
      cria stock_movements type='entrada' para cada linha aplicada.
 """
+from ai_limits import llm_key
 from fastapi import APIRouter, HTTPException, Depends, UploadFile, File
 from pydantic import BaseModel
 from typing import List, Optional, Callable
@@ -53,7 +54,7 @@ def _similarity(a: str, b: str) -> float:
 
 async def _ocr_invoice_lines(file_path: Path, mime_type: str) -> dict:
     """Usa Gemini para extrair fornecedor e linhas da fatura."""
-    api_key = os.environ.get("EMERGENT_LLM_KEY", "")
+    api_key = llm_key()
     if not api_key:
         return {"error": "EMERGENT_LLM_KEY not set"}
 
