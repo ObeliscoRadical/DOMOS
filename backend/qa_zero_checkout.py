@@ -108,9 +108,16 @@ def _db503(fn):
 
 
 def _plain(x):
-    """Objetos do SDK stripe (v≥15) NÃO são dict (sem .get): converte tudo para dict simples antes de validar."""
-    if hasattr(x, "to_dict") and not isinstance(x, dict):
-        return x.to_dict()
+    """
+    Converte (em profundidade) objetos do SDK stripe para dict/list puros ANTES de validar. SDK fixado 14.4.1: StripeObject é subclasse de dict
+    (``.get`` existe mas está deprecado) e ``to_dict()`` NÃO converte os itens de listas (ficam ``Discount``); SDK ≥ 15/17: já não é dict (sem ``.get``).
+    """
+    if hasattr(x, "to_dict"):
+        x = x.to_dict()
+    if isinstance(x, dict):
+        return {k: _plain(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [_plain(i) for i in x]
     return x
 
 
@@ -381,6 +388,59 @@ def create_qa_zero_routers(db, get_current_user, stripe):
             raise RuntimeError("coupon_not_100_once_single_use")
         return cid
 
+    async def _resume(tok, lock, cid, uid, token_exp):
+        """
+        Retoma uma reserva aberta SEM confiar no URL guardado: só entrega o link depois de revalidar no Stripe (sessão aberta, EUR, subtotal 1590,
+        total 0, desconto do NOSSO cupão 100 %/1 uso, metadados/tentativa/empresa, validade ≤ token) e de o token vivo estar associado a esta sessão.
+        Reserva que não é deste percurso (p.ex. checkout público) nunca é devolvida.
+        """
+        sid, att_id, h = lock.get("session_id"), lock.get("attempt_id"), tok["_id"]
+        attempt = await raw.checkout_attempts.find_one({"attempt_id": att_id}, {"_id": 0}) if att_id else None
+        if (not sid or not lock.get("url") or lock.get("company_id") != cid or lock.get("plan") != PLAN_START or not attempt
+                or not attempt.get("qa_zero") or attempt.get("company_id") != cid or attempt.get("token_id") != h
+                or attempt.get("session_id") != sid or attempt.get("coupon_id") != coupon_id_for(h)):
+            raise HTTPException(status_code=409, detail={"code": "qa_checkout_not_resumable",
+                                "message": "Existe uma compra em aberto que não pertence a este percurso. Nada foi entregue nem cobrado."})
+        try:
+            s2 = _plain(await asyncio.to_thread(lambda: stripe.checkout.Session.retrieve(
+                sid, expand=["total_details.breakdown"], api_key=stripe_key())))
+            cp = _plain(await asyncio.to_thread(lambda: stripe.Coupon.retrieve(coupon_id_for(h), api_key=stripe_key())))
+        except Exception as e:
+            logger.error("QA zero: não foi possível revalidar a sessão %s (%s)", sid, type(e).__name__)
+            raise HTTPException(status_code=503, detail="Não foi possível confirmar a sessão no Stripe agora. Tente novamente; nada foi entregue.")
+        status_ = s2.get("status")
+        if status_ == "complete":
+            raise HTTPException(status_code=409, detail={"code": "payment_being_confirmed",
+                                "message": "O checkout já foi concluído e está a ser confirmado. Nada foi entregue."})
+        if status_ != "open":      # expirada/fechada no Stripe: liberta a reserva (prova positiva) e pede nova tentativa
+            await guard.release(raw, cid, PLAN_START, sid, "expired", att_id, "qa_zero_resume")
+            raise HTTPException(status_code=409, detail={"code": "qa_checkout_expired", "message": "O checkout anterior expirou. Tente novamente para abrir um novo."})
+        md = s2.get("metadata") or {}
+        try:
+            valid = (livemode_ok(s2) and md.get("qa_zero") == "true" and md.get("company_id") == cid and md.get("plan") == PLAN_START
+                     and md.get("attempt_id") == att_id and md.get("qa_token") == h[:12] and s2.get("client_reference_id") == cid
+                     and session_zero_ok(s2, coupon_id_for(h), need_breakdown=True) and _coupon_ok(cp)
+                     and int(s2["expires_at"]) <= int(token_exp.timestamp()) and int(s2["expires_at"]) > int(_now().timestamp())
+                     and isinstance(s2.get("url"), str) and s2["url"] == lock["url"])
+        except Exception:
+            valid = False
+        if not valid:
+            logger.error("QA zero: a sessão %s falhou a revalidação — expirada, link não entregue", sid)
+            if await _expire_session(sid):
+                await guard.release(raw, cid, PLAN_START, sid, "rejected", att_id, "qa_zero_resume_invalid")
+            raise HTTPException(status_code=409, detail={"code": "qa_checkout_revalidation_failed",
+                                "message": "O checkout em aberto não passou a revalidação. Nada foi entregue nem cobrado; tente novamente."})
+        # token vivo e associado a ESTA sessão (também repara o caso de recuperação em que a sessão existe mas o token ainda não a tinha)
+        ok = await raw.qa_zero_tokens.update_one(
+            {"_id": h, "company_id": cid, "user_id": uid, "state": {"$in": ["claimed", "session_created"]},
+             "expires_at": {"$gt": _iso(_now())}, "$or": [{"session_id": {"$exists": False}}, {"session_id": None}, {"session_id": sid}]},
+            {"$set": {"state": "session_created", "session_id": sid, "coupon_id": coupon_id_for(h), "attempt_id": att_id}})
+        if ok.matched_count != 1:
+            if await _expire_session(sid):
+                await guard.release(raw, cid, PLAN_START, sid, "revoked", att_id, "qa_zero_resume_token")
+            raise HTTPException(status_code=409, detail={"code": "qa_token_revoked", "message": "O token foi revogado, expirou ou está associado a outra sessão. Nada foi entregue."})
+        return {"url": s2["url"], "session_id": sid, "resumed": True}
+
     @router.post("/checkout")
     @_db503
     async def checkout(request: Request, user=Depends(get_current_user)):
@@ -413,7 +473,7 @@ def create_qa_zero_routers(db, get_current_user, stripe):
         if mode == "block":
             raise HTTPException(status_code=409, detail={"code": lock["code"], "message": lock["detail"], "pending": lock["pending"]})
         if mode == "resume":
-            return {"url": lock["url"], "session_id": lock["session_id"], "resumed": True}
+            return await _resume(tok, lock, cid, user["id"], token_exp)
         attempt_id = lock["attempt_id"]
         try:
             coupon_id = await _ensure_coupon(h)

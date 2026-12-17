@@ -36,7 +36,20 @@ cobrança e sem abrir as vendas públicas. Código em `backend/qa_zero_checkout.
 - **Falhas transitórias:** só `DuplicateKeyError` conta como duplicado. Qualquer outro erro (DB, rede) → 503 e o Stripe reenvia; o registo `processing` fica
   `interrupted` e o reenvio **retoma-o** (também se ficar `processing` > 120 s). A ativação e a conclusão são idempotentes (uma só `plan_activations`).
 
-## Formato Stripe verificado (SDK `stripe` 17.1.0, API 2026-11-18.endive)
+## Resume / recuperação de checkout
+Uma reserva aberta **nunca** é devolvida pelo URL guardado. Antes de entregar qualquer link o servidor revalida no Stripe: sessão `open`, EUR, subtotal 1590,
+total 0, desconto do **nosso** cupão (100 % / 1 uso / `once`), metadados/tentativa/empresa/token, `client_reference_id`, `expires_at` ≤ token e URL igual ao da
+sessão associada; e só depois associa a sessão ao token com transição condicional (token vivo). Reserva que não é deste percurso (p.ex. checkout público) → 409
+`qa_checkout_not_resumable`; sessão que falha a revalidação é expirada e não entregue (409); Stripe indisponível → 503 sem link; sessão expirada/completa → 409.
+A recuperação depois de uma resposta de criação perdida usa o mesmo caminho (encontra a sessão pela tentativa, revalida, associa).
+
+## SDK fixado (requirements.txt: `stripe==14.4.1`, API 2026-02-25.clover) vs 17.x
+- 14.4.1: `StripeObject` **é** dict (`.get` existe, deprecado) e `to_dict()` **não** converte os itens de listas; 17.x: **não** é dict (sem `.get`). A validação usa
+  uma conversão profunda própria (`_plain`) que funciona nos dois; há fixture explícita sem `.get` (17.x) e teste de contrato com o SDK instalado
+  (corre a verificação da versão fixada quando o SDK instalado é o fixado). Suite corrida com 14.4.1 **e** com 17.1.0. Nenhuma dependência global foi alterada.
+- O retrieve usa a API fixada do SDK (clover); eventos de endpoints noutra versão (dahlia) só identificam a sessão — a prova vem sempre do retrieve.
+
+## Formato Stripe (SDK `stripe` 17.1.0, API 2026-11-18.endive; 14.4.1/clover igual quanto a `source.coupon`)
 - Os objetos do SDK **não são dict** (sem `.get`): a validação converte para dict (`to_dict()`); há teste de regressão.
 - `session.total_details.breakdown.discounts[].discount` é o objeto Discount: formato atual `discount.source = {type: "coupon", coupon: <id|objeto>}`;
   formato legado `discount.coupon` (eventos de endpoints com versão antiga). Ambos são aceites; `session.discounts[]` (`coupon`/`promotion_code`) tem de ser só o nosso cupão.
