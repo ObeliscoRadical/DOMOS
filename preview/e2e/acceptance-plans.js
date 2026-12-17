@@ -87,7 +87,7 @@ const same = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].s
   const before = await aiCalls();
   for (const p of ['pro', 'complete']) {
     const req = await A('POST', '/billing/request-activation', { plan_id: p }, T);
-    ok('1-cadastro', `API pedido manual ${p} recusado antes do Start (400)`, req.s === 400 && /Start/.test(req.b.detail || ''), `${req.s} ${(req.b || {}).detail}`);
+    ok('1-cadastro', `API: já não existe pedido manual (${p})`, req.s === 404 || req.s === 405, `${req.s} ${(req.b || {}).detail}`);
     const co = await A('POST', '/billing/create-checkout-session', { plan_id: p }, T);
     ok('1-cadastro', `API checkout ${p} recusado antes do Start (400)`, co.s === 400, `${co.s} ${(co.b || {}).detail}`);
   }
@@ -127,7 +127,7 @@ const same = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].s
   ok('2-start', 'Start: sem botão de compra (não se cobra outra vez)', (await cnt('request-start')) === 0 && await vis('current-start'));
   const again = await A('POST', '/billing/create-checkout-session', { plan_id: 'start' }, T);
   ok('2-start', 'API: segundo checkout do Start recusado (400)', again.s === 400, `${again.s}`);
-  ok('2-start', 'API: pedido manual do Start recusado depois de ativo (400)', (await A('POST', '/billing/request-activation', { plan_id: 'start' }, T)).s === 400);
+  ok('2-start', 'API: já não existe pedido manual (Start)', [404, 405].includes((await A('POST', '/billing/request-activation', { plan_id: 'start' }, T)).s));
   ok('2-start', 'só 1 checkout até agora: Start 15,90 €', JSON.stringify((await checkouts(CID)).map((c) => [c.plan, c.amount_cents])) === JSON.stringify([['start', 1590]]));
   const callsStart = await aiCalls();
 

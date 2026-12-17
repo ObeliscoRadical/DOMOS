@@ -366,8 +366,8 @@ def test_without_stripe_keys_and_no_self_upgrade(client, owner):
     assert client.put(f"/api/superadmin/companies/{c['company_id']}/plan", json={"plan": "complete"}, headers=h).status_code == 403
     assert client.get("/api/billing/entitlements", headers=h).json()["plan"] == "start"
     r = client.post("/api/billing/request-activation", json={"plan_id": "pro"}, headers=h)
-    assert r.status_code == 200
-    assert client.get("/api/billing/entitlements", headers=h).json()["plan"] == "start"   # pedido ≠ ativação
+    assert r.status_code in (404, 405)                                                    # sem fallback público de pedidos manuais
+    assert client.get("/api/billing/entitlements", headers=h).json()["plan"] == "start"
     assert client.get("/api/billing/plans").json()["online_payments_enabled"] is False
 
 
@@ -432,7 +432,6 @@ def test_non_persisted_role_cannot_be_forged_via_user_api(client, owner):
     client.cookies.clear()
     ch = _auth(login.json()["access_token"])
     assert client.get("/api/users", headers=ch).status_code == 403
-    assert client.post("/api/billing/request-activation", json={"plan_id": "pro"}, headers=ch).status_code == 403
     assert client.post("/api/billing/downgrade", json={"target_plan": "start"}, headers=ch).status_code == 403
     assert client.put(f"/api/users/{uid}", json={"role": "admin"}, headers=ch).status_code == 403
     # um admin de empresa não pode editar utilizadores de outra empresa
@@ -908,8 +907,7 @@ def test_new_company_before_start_has_no_app_functions_and_cannot_request_extras
     assert LLMSpy.calls == 0
     # extras: pedido manual e checkout recusados; nada fica registado
     for plan in ("pro", "complete"):
-        r = client.post("/api/billing/request-activation", json={"plan_id": plan}, headers=h)
-        assert r.status_code == 400 and "Start" in r.json()["detail"], r.text
+        assert client.post("/api/billing/request-activation", json={"plan_id": plan}, headers=h).status_code in (404, 405)
     assert client.post("/api/billing/create-checkout-session", json={"plan_id": "pro"}, headers=h).status_code in (400, 503)
     sub = client.get("/api/billing/subscription", headers=h).json()["subscription"]
     assert not sub.get("activation_requested_plan")
@@ -918,9 +916,8 @@ def test_new_company_before_start_has_no_app_functions_and_cannot_request_extras
     assert client.get("/api/budgets", headers=h).status_code == 200
     assert client.get("/api/dashboard/overview", headers=h).status_code == 200
     assert client.get("/api/billing/entitlements", headers=h).json()["ai_modules_allowed"] == []
-    assert client.post("/api/billing/request-activation", json={"plan_id": "pro"}, headers=h).status_code == 200
-    # o Start não se paga outra vez
-    assert client.post("/api/billing/request-activation", json={"plan_id": "start"}, headers=h).status_code == 400
+    # o Start não se paga outra vez (e não há pedido manual)
+    assert client.post("/api/billing/request-activation", json={"plan_id": "pro"}, headers=h).status_code in (404, 405)
 
 
 # ── Cobrança duplicada: retomar, simultaneidade, cancelamento/expiração, estados incertos ─────────
@@ -1554,7 +1551,7 @@ def test_new_checkouts_closed_by_default_even_with_valid_keys_and_mode(client, m
     c = register(client, "gate-off"); h = c["headers"]
     plans = client.get("/api/billing/plans").json()
     assert plans["online_payments_enabled"] is False and plans["payments_reconciliation_enabled"] is True
-    assert plans["activation"] == "administrative"
+    assert plans["activation"] == "closed"
     r = client.post("/api/billing/create-checkout-session", json={"plan_id": "start"}, headers=h)
     assert r.status_code == 503 and r.json()["detail"]["code"] == "new_checkouts_disabled"
     assert FAKE_STRIPE["calls"] == 0 and not stripe_on          # o Stripe nem foi contactado
@@ -1698,7 +1695,7 @@ def test_legacy_companies_get_no_access_by_assumption_and_nothing_is_changed(cli
 def test_unactivated_legacy_company_can_only_be_activated_by_payment_or_explicit_superadmin_action(client, owner, stripe_on):
     c = _legacy_company(client, "legacy-pay", {"plan": "pro", "status": "past_due"})
     assert client.get("/api/dashboard/overview", headers=c["headers"]).status_code == 402
-    r = client.post("/api/billing/request-activation", json={"plan_id": "start"}, headers=c["headers"])   # só um PEDIDO
+    assert client.post("/api/billing/request-activation", json={"plan_id": "start"}, headers=c["headers"]).status_code in (404, 405)
     assert client.get("/api/dashboard/overview", headers=c["headers"]).status_code == 402
     assert activate(client, owner, c["company_id"], "start").status_code == 200                           # ação explícita
     assert client.get("/api/dashboard/overview", headers=c["headers"]).status_code != 402
