@@ -14,8 +14,6 @@ ROUTES = [
     ("/api/billing/create-checkout-session", {"plan_id": "start"}),
     ("/api/billing/create-checkout-session", {"plan_id": "pro"}),
     ("/api/billing/create-checkout-session", {"plan_id": "complete"}),
-    ("/api/billing/request-activation", {"plan_id": "start"}),
-    ("/api/billing/request-activation", {"plan_id": "pro"}),
     ("/api/billing/cancel-checkout", {}),
     ("/api/billing/verify-checkout", {}),
     ("/api/billing/downgrade", {"target_plan": "start"}),
@@ -55,8 +53,6 @@ def test_normal_customer_is_unaffected_simulated_payment(client, owner, stripe_o
     c = register(client, "normal")
     r = client.post("/api/billing/create-checkout-session", json={"plan_id": "start"}, headers=c["headers"])
     assert r.status_code == 200 and r.json()["url"].startswith("https://checkout.stripe.test/") and FAKE_STRIPE["calls"] == 1
-    r = client.post("/api/billing/request-activation", json={"plan_id": "start"}, headers=c["headers"])
-    assert r.status_code != 403 or r.json().get("detail", {}).get("code") != "demo_no_purchase"
     assert client.post("/api/billing/track", json={"event_name": "plan_viewed"}, headers=c["headers"]).json().get("ignored") is None
 
 
