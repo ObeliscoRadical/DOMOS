@@ -79,7 +79,7 @@ def build_event(company_id: str, module_key: str, outcome: str, plan: Optional[s
     decl = MODULE_MODELS.get(module_key, {"provider": "desconhecido", "model": "desconhecido"})
     est = ESTIMATE_TOKENS.get(module_key)
     nvidia_cfg = None
-    if is_demo:    # demonstração em modo NVIDIA: o fornecedor/modelo reais são os da NVIDIA (nunca os declarados para os fluxos pagos)
+    if True:    # demonstração OU conta autorizada do modo interno em modo NVIDIA: o fornecedor/modelo reais são os da NVIDIA (nunca os declarados para os fluxos pagos)
         import ai_limits, nvidia_demo
         _lim = ai_limits.DEMO_AI_CALL_LIMITS.get()
         if _lim is not None and _lim.get("provider") == "nvidia":

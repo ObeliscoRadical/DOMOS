@@ -128,6 +128,9 @@ class LlmChat:
         try:
             text, _sources = await nvidia_demo.build_user_text(message.text or "", message.file_contents, FileContentWithMimeType)
             lim = _demo_limits(len(self.system_message or "") + len(text))
+            if lim.get("internal"):
+                import nvidia_internal
+                nvidia_internal.count_daily_call(lim.get("company_id", ""))
             return await nvidia_demo.complete(self.system_message or "", text, lim, module_hint=lim.get("module", ""))
         except nvidia_demo.NvidiaError as e:
             raise RuntimeError(str(e)) from None

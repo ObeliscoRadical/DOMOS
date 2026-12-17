@@ -72,8 +72,21 @@ def _pos_float(name: str) -> Optional[float]:
     return v if v > 0 else None
 
 
+def _internal_call() -> bool:
+    """Esta chamada pertence ao modo NVIDIA INTERNO (conta autorizada; ver nvidia_internal.py)?"""
+    try:
+        import ai_limits
+        lim = ai_limits.DEMO_AI_CALL_LIMITS.get()
+    except Exception:
+        return False
+    return bool(lim is not None and lim.get("provider") == "nvidia" and lim.get("internal"))
+
+
 def config() -> Optional[Dict[str, Any]]:
     """Configuração NVIDIA válida ou None. Não devolve nem regista o valor da chave."""
+    if _internal_call():
+        import nvidia_internal
+        return nvidia_internal.config()
     if not requested():
         return None
     key = _env("NVIDIA_API_KEY")

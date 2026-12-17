@@ -223,6 +223,12 @@ async def get_current_user(request: Request):
         raise HTTPException(status_code=401, detail="Token inválido")
     except Exception:
         raise HTTPException(status_code=401, detail="Erro de autenticação")
+    # Modo NVIDIA INTERNO (teste do operador): só contas da lista autorizada e só com o modo ligado; troca o FORNECEDOR, não os direitos.
+    import nvidia_internal
+    _nv_lim = nvidia_internal.limits_for(current)
+    if _nv_lim is not None:
+        import ai_limits
+        ai_limits.DEMO_AI_CALL_LIMITS.set(_nv_lim)
     # Porta do Start: sem o pagamento único do Domus Start confirmado, a empresa só acede à conta
     # e à área de cobrança. Nenhuma função do app (manual ou IA) responde antes disso.
     if (not current["company_has_plan"] and not current["is_superadmin"]
