@@ -38,13 +38,13 @@ def qa_on(stripe_on, monkeypatch):
         sess = orig_create(**kw)
         if kw.get("discounts"):          # forma da resposta do Stripe à criação (valores calculados pelo Stripe)
             cp = kw["discounts"][0]["coupon"]
-            sess.update({"expires_at": kw.get("expires_at"), "currency": "eur", "amount_subtotal": 1590, "amount_total": 0,
+            sess.update({"expires_at": kw.get("expires_at"), "client_reference_id": kw.get("client_reference_id"), "currency": "eur", "amount_subtotal": 1590, "amount_total": 0,
                          "total_details": {"amount_discount": 1590, "amount_tax": 0, "amount_shipping": 0},
                          "discounts": [{"coupon": cp, "promotion_code": None}]})
             sess.update(RET.get("create", {}))
         if RET.get("on_create"):
             RET.pop("on_create")()
-        return sess
+        return stripe.checkout.Session.construct_from(dict(sess, object="checkout.session"), "sk_live_fake")   # objeto REAL do SDK instalado
 
     def expire(sid, **kw):
         EXPIRED.append(sid)
@@ -71,7 +71,7 @@ def qa_on(stripe_on, monkeypatch):
             RET.pop("on_retrieve")()          # simula uma revogação/expiração que chega a meio do processamento do webhook
         base = FAKE_STRIPE["sessions"][sid]
         cid = RET.get("coupon_id") or base["discounts"][0]["coupon"]
-        full = {**base, "object": "checkout.session", "payment_status": "no_payment_required", "status": "complete",
+        full = {**base, "object": "checkout.session", "payment_status": "no_payment_required", "status": FAKE_STRIPE["status"][sid],
                 "amount_total": 0, "amount_subtotal": 1590, "currency": "eur",
                 "total_details": {"amount_discount": 1590, "amount_tax": 0, "amount_shipping": 0,
                                   "breakdown": {"discounts": [{"amount": 1590, "discount": _discount(cid)}], "taxes": []}}}
@@ -197,11 +197,11 @@ def test_happy_path_live_zero_start_activates_only_after_signed_verified_webhook
     assert LLMSpy.calls == 0
 
 
-def test_checkout_is_resumed_not_duplicated_and_expired_session_allows_a_new_one(client, owner, qa_on):
+def test_checkout_is_resumed_not_duplicated(client, owner, qa_on):
     token, c, sid = new_flow(client, owner, "resume")
     r = start_checkout(client, c)
     assert r.json()["resumed"] is True and r.json()["session_id"] == sid and len(CPN) == 1
-    assert qa_on and FAKE_STRIPE["calls"] == 1
+    assert r.json()["url"] == FAKE_STRIPE["sessions"][sid]["url"] and FAKE_STRIPE["calls"] == 1
 
 
 # ---------------------------------------------------------------- token: reutilização / troca de conta / conta não nova
@@ -494,17 +494,74 @@ def test_discount_formats_current_source_coupon_and_legacy_coupon(client, owner,
     assert entitlements(client, c)["activated"] is ok
 
 
-def test_sdk_objects_are_not_dicts_and_are_handled():
-    """Em SDK ≥ 15 os objetos Stripe não têm .get(): a validação trabalha sobre cópias dict (regressão do 868ca10)."""
+class NoGetObject:
+    """Fixture explícita do comportamento do SDK 17.x: NÃO é dict, `.get` não existe; só [] e to_dict() (como StripeObject 17)."""
+    def __init__(self, d):
+        self._d = d
+
+    def __getitem__(self, k):
+        v = self._d[k]
+        return NoGetObject(v) if isinstance(v, dict) else ([NoGetObject(x) if isinstance(x, dict) else x for x in v] if isinstance(v, list) else v)
+
+    def __getattr__(self, k):
+        if k == "get":
+            raise AttributeError("'get' is a dict method, but a Session is not a dict. Use .to_dict() to convert it.")
+        raise AttributeError(k)
+
+    def to_dict(self):
+        return self._d
+
+
+_SESSION_17 = {"id": "cs_x", "object": "checkout.session", "currency": "eur", "amount_subtotal": 1590, "amount_total": 0,
+               "total_details": {"amount_discount": 1590, "breakdown": {"discounts": [{"amount": 1590, "discount": {
+                   "id": "di_1", "object": "discount", "source": {"type": "coupon", "coupon": "domos-qa-x"}, "start": 1}}]}}}
+
+
+def test_validation_works_on_explicit_non_dict_sdk17_objects_without_get():
     import qa_zero_checkout as qz
-    s = stripe.checkout.Session.construct_from({
-        "id": "cs_x", "object": "checkout.session", "currency": "eur", "amount_subtotal": 1590, "amount_total": 0,
-        "total_details": {"amount_discount": 1590, "breakdown": {"discounts": [{"amount": 1590, "discount": {
-            "id": "di_1", "object": "discount", "source": {"type": "coupon", "coupon": "domos-qa-x"}, "start": 1}}]}}}, "k")
+    s = NoGetObject(_SESSION_17)
     with pytest.raises(AttributeError):
         s.get("id")
     assert qz.session_zero_ok(qz._plain(s), "domos-qa-x", need_breakdown=True) is True
     assert qz.session_zero_ok(qz._plain(s), "outro", need_breakdown=True) is False
+
+
+def _pinned():
+    import pathlib, re
+    req = (pathlib.Path(__file__).resolve().parents[1] / "requirements.txt").read_text()
+    return re.search(r"^stripe==([\w.]+)", req, re.M).group(1)
+
+
+def test_installed_sdk_objects_contract_with_requirements_pin():
+    """Contrato com o SDK que está INSTALADO: objetos reais de Session/Coupon são convertidos para dict puro e validados.
+    Com o SDK fixado (requirements.txt: 14.4.1, API 2026-02-25.clover) confirma também a versão e a forma do Discount."""
+    import qa_zero_checkout as qz
+    s = stripe.checkout.Session.construct_from(_SESSION_17, "sk_live_fake")
+    d = qz._plain(s)
+    assert type(d) is dict and type(d["total_details"]["breakdown"]["discounts"][0]["discount"]) is dict
+    assert qz.session_zero_ok(d, "domos-qa-x", need_breakdown=True) is True
+    cp = qz._plain(stripe.Coupon.construct_from({"id": "c", "object": "coupon", "percent_off": 100.0, "duration": "once",
+                                                 "max_redemptions": 1, "times_redeemed": 0, "livemode": True}, "k"))
+    assert type(cp) is dict and cp["percent_off"] == 100.0
+    assert "source" in stripe.Discount.__annotations__            # forma atual (clover em diante): discount.source.coupon
+    if stripe.VERSION != _pinned():
+        pytest.skip(f"SDK instalado {stripe.VERSION} ≠ fixado {_pinned()} (contrato 14.4.1 corre com o SDK fixado)")
+    assert stripe.VERSION == "14.4.1" and stripe.api_version == "2026-02-25.clover"
+    assert isinstance(s, dict) and hasattr(s, "get")               # 14.x: StripeObject é dict (a validação não depende disso)
+
+
+@pytest.mark.parametrize("api_version", ["2026-02-25.clover", "2026-04-22.dahlia"])
+@pytest.mark.parametrize("fmt", ["source_str", "source_obj", "legacy"])
+def test_clover_retrieve_and_dahlia_endpoint_events_activate(client, owner, qa_on, api_version, fmt):
+    """Retrieve com a API fixada do SDK (clover) + evento entregue por um endpoint noutra versão (dahlia): o evento só
+    identifica a sessão; a prova (desconto/cupão/totais) vem do retrieve. Nenhuma credencial."""
+    token, c, sid = new_flow(client, owner, "api" + fmt[:3])
+    RET["fmt"] = fmt
+    ev = qa_event(sid, c["company_id"])
+    ev["api_version"] = api_version
+    r = post_hook(client, ev).json()
+    assert r.get("activated") == "start", r
+    assert entitlements(client, c)["activated"] is True
 
 
 # ---------------------------------------------------------------- DB transitória, registo interrompido, duplicados
@@ -653,3 +710,91 @@ def test_revocation_or_expiry_arriving_mid_webhook_wins_over_activation(client, 
     RET["on_retrieve"] = lambda: _set_tok(token2, expires_at=_iso(-1))
     r = post_hook(client, qa_event(sid2, c2["company_id"]))
     assert r.json().get("reason") == "token_revoked_or_expired" and entitlements(client, c2)["activated"] is False
+
+
+# ======================================================================== resume / recuperação de checkout
+
+@pytest.mark.parametrize("ret", [
+    {"session": {"amount_total": 100}}, {"session": {"currency": "usd"}}, {"session": {"amount_subtotal": 1000}},
+    {"session": {"url": "https://checkout.stripe.test/generica"}},          # URL que não é a da sessão associada
+    {"session": {"expires_at": 4102444800}}, {"session": {"client_reference_id": "outra"}},
+    {"session": {"metadata": {"company_id": "outra", "plan": "start", "qa_zero": "true"}}},
+    {"no_discount": True}, {"fmt": "unknown"}, {"coupon_id": "outro_cupao"},
+    {"coupon": {"percent_off": 50}}, {"coupon": {"max_redemptions": 2}},
+])
+def test_resume_revalidates_everything_and_never_delivers_a_link_that_fails(client, owner, qa_on, ret):
+    token, c, sid = new_flow(client, owner, "rsm")
+    RET.update(ret)
+    r = start_checkout(client, c)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "qa_checkout_revalidation_failed", r.text
+    assert "http" not in r.text and "url" not in r.json()["detail"]                         # nenhum link entregue
+    assert EXPIRED == [sid]                                                                 # sessão duvidosa expirada
+    assert _db(lambda d: d.checkout_locks.find_one({"company_id": c["company_id"]})) is None
+    assert entitlements(client, c)["activated"] is False
+
+
+def test_resume_stripe_unavailable_is_503_without_link(client, owner, qa_on):
+    token, c, sid = new_flow(client, owner, "rsmdown")
+    RET["fail"] = True
+    r = start_checkout(client, c)
+    assert r.status_code == 503 and "http" not in r.text and EXPIRED == []
+
+
+def test_resume_of_expired_or_completed_session(client, owner, qa_on):
+    token, c, sid = new_flow(client, owner, "rsmst")
+    FAKE_STRIPE["status"][sid] = "complete"
+    r = start_checkout(client, c)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "payment_being_confirmed" and "http" not in r.text
+    FAKE_STRIPE["status"][sid] = "expired"
+    r = start_checkout(client, c)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "qa_checkout_expired" and "http" not in r.text
+    r = start_checkout(client, c)                                            # reserva libertada: abre-se UMA nova sessão do mesmo cupão
+    assert r.status_code == 200 and r.json()["resumed"] is False and r.json()["session_id"] != sid and len(CPN) == 1
+    assert _tokdoc(token)["session_id"] == r.json()["session_id"]
+
+
+def test_resume_refuses_a_reservation_that_is_not_this_flows(client, owner, qa_on):
+    """Uma reserva aberta por outro caminho (p.ex. checkout público) nunca é devolvida como se fosse deste percurso."""
+    token = issue(client, owner); c = register(client, "rsmpub")
+    assert claim(client, c, token).status_code == 200
+    now = datetime.now(timezone.utc)
+    _db(lambda d: d.checkout_locks.insert_one({
+        "_id": f"{c['company_id']}:start", "company_id": c["company_id"], "plan": "start", "group": "start", "state": "ready",
+        "session_id": "cs_publica", "url": "https://checkout.stripe.test/cs_publica", "attempt_id": "att_publica",
+        "created_at": now.isoformat(), "expires_at": (now + timedelta(minutes=30)).isoformat()}))
+    r = start_checkout(client, c)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "qa_checkout_not_resumable" and "cs_publica" not in r.text
+    assert FAKE_STRIPE["calls"] == 0
+
+
+def test_resume_refuses_session_associated_to_another_token_state(client, owner, qa_on):
+    token, c, sid = new_flow(client, owner, "rsmassoc")
+    _set_tok(token, session_id="cs_outra_sessao")                                           # o token aponta para outra sessão
+    r = start_checkout(client, c)
+    assert r.status_code == 409 and "http" not in r.text and EXPIRED == [sid]
+    assert entitlements(client, c)["activated"] is False
+
+
+def test_resume_after_revoke_or_expiry_is_refused(client, owner, qa_on):
+    token, c, sid = new_flow(client, owner, "rsmrev")
+    _set_tok(token, expires_at=_iso(-1))
+    assert start_checkout(client, c).status_code == 403
+    token2, c2, sid2 = new_flow(client, owner, "rsmrev2")
+    client.post(f"/api/superadmin/qa-zero/tokens/{_tokdoc(token2)['_id'][:12]}/revoke", headers=owner)
+    assert start_checkout(client, c2).status_code == 403
+
+
+def test_recovery_after_lost_create_response_adopts_and_revalidates(client, owner, qa_on):
+    token = issue(client, owner); c = register(client, "rsmlost")
+    assert claim(client, c, token).status_code == 200
+    FAKE_STRIPE["script"].append("lost_response")                                          # criada no Stripe, resposta perdida
+    r = start_checkout(client, c)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "checkout_creation_unconfirmed" and "http" not in r.text
+    assert _tokdoc(token).get("session_id") is None                                        # o token ainda não conhece a sessão
+    old = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+    _db(lambda d: d.checkout_locks.update_many({"company_id": c["company_id"]}, {"$set": {"created_at": old}}))
+    r = start_checkout(client, c)                                                          # recuperação: encontra, revalida, associa
+    assert r.status_code == 200 and r.json()["resumed"] is True, r.text
+    assert _tokdoc(token)["session_id"] == r.json()["session_id"] and _tokdoc(token)["state"] == "session_created"
+    assert r.json()["url"] == FAKE_STRIPE["sessions"][r.json()["session_id"]]["url"]
+    assert post_hook(client, qa_event(r.json()["session_id"], c["company_id"])).json().get("activated") == "start"
