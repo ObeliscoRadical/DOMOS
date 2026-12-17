@@ -20,6 +20,8 @@ async def apply_plan_activation(raw_db, company_id: str, plan: str, days: Option
     if not company:
         raise HTTPException(status_code=404, detail="Empresa não encontrada")
 
+    if company.get("is_demo") or company.get("demo"):
+        raise HTTPException(status_code=403, detail="Uma demonstração não pode ser ativada, renovada nem convertida.")
     now = datetime.now(timezone.utc)
     sub = dict(company.get("subscription") or {})
     eff = resolve_effective_plan(sub, now)

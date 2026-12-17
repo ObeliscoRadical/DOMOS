@@ -90,6 +90,7 @@ const LoadingScreen = () => (
 );
 
 function Layout({ children }) {
+  const { user } = useAuth();
   // Em ecrãs pequenos (< lg) o menu lateral é uma gaveta aberta por um botão; em ecrãs grandes fica fixo.
   const [navOpen, setNavOpen] = React.useState(false);
   const { pathname } = useLocation();
@@ -117,6 +118,11 @@ function Layout({ children }) {
         <div className="absolute top-4 right-4 md:right-8 lg:right-10 z-40">
           <NotificationsBell />
         </div>
+        {user?.is_demo && (
+          <div data-testid="demo-banner" className="mb-4 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-xs text-amber-200">
+            Demonstração · termina às {new Date(user.demo_expires_at).toLocaleString('pt-PT')} · sem compras nem cobranças · integrações externas desligadas
+          </div>
+        )}
         {children}
       </main>
     </div>

@@ -529,6 +529,10 @@ def create_tech_extras_router(db, get_current_user):
         path = UPLOAD_DIR / filename
         if not path.exists():
             raise HTTPException(status_code=404, detail="Foto não encontrada")
+        meta = await db.raw.tech_photos.find_one({"filename": filename}, {"_id": 0, "company_id": 1})
+        if meta:
+            import demo_core
+            await demo_core.assert_company_live(db.raw, meta.get("company_id"))   # foto de demonstração terminada → 404
         return FileResponse(path)
 
     @tech_extra_router.get("/photos")

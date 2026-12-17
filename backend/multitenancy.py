@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from contextvars import ContextVar
+
+import demo_core
 from datetime import datetime, timezone
 from typing import Any, Iterable
 import re
@@ -381,6 +383,16 @@ async def resolve_company_context(raw_db, subject_doc: dict | None, preferred_co
         company = await raw_db.companies.find_one({"id": company_id}, {"_id": 0})
         if company and company_id not in available_company_map:
             available_companies = [*available_companies, {"id": company.get("id", ""), "name": company.get("name", ""), "slug": company.get("slug", ""), "status": company.get("status", "active")}]
+    # Demonstração terminada: decidido AQUI, a cada pedido, pelo relógio do servidor (login, refresh, JWT, técnico, ficheiros…).
+    # Quem pertence à demonstração (ou tem nela a sua empresa principal) fica sem acesso; outros (Super Admin) voltam à sua empresa.
+    if company and (company.get("is_demo") or company.get("demo")) and (not demo_core.is_demo_company(company) or demo_core.demo_expired(company)):
+        if (subject_doc or {}).get("is_demo") is True or (subject_doc or {}).get("company_id") == company_id or company_id == primary_company_id:
+            raise demo_core.demo_ended_error()
+        company_id = primary_company_id if primary_company_id in available_company_map else get_default_company_id()
+        company = await raw_db.companies.find_one({"id": company_id}, {"_id": 0}) if company_id else None
+        if company and (company.get("is_demo") or company.get("demo")) and demo_core.demo_expired(company):
+            raise demo_core.demo_ended_error()
+    demo_core.DEMO_OUTBOUND_BLOCKED.set(demo_core.is_demo_company(company))
     if company_id:
         set_request_company_id(company_id)
     sub = (company or {}).get("subscription") or {}
@@ -400,6 +412,7 @@ async def resolve_company_context(raw_db, subject_doc: dict | None, preferred_co
         "activities": activities,
         "primary_company_id": primary_company_id or company_id or "",
         "available_companies": available_companies,
+        **(demo_core.demo_state(company) or {}),
     }
 
 

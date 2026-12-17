@@ -298,6 +298,22 @@ async def stripe_script(mode: str):
     return {"script": FAKE_SCRIPT}
 
 
+@app.post("/__preview__/demo-clock")
+async def preview_demo_clock(seconds: int = 0):
+    """SÓ na prévia: avança o relógio das demonstrações (para ver o fim das 24 h sem esperar). 0 repõe o relógio real."""
+    import demo_core
+    from datetime import timedelta as _td
+    demo_core.set_clock((lambda: datetime.now(timezone.utc) + _td(seconds=seconds)) if seconds else None)
+    return {"offset_seconds": seconds}
+
+
+@app.post("/__preview__/demo-sweep")
+async def preview_demo_sweep():
+    """SÓ na prévia: corre já o varrimento (o job real corre ao arrancar e de minuto a minuto)."""
+    import demo_tenants
+    return {"purged": await demo_tenants.sweep(server.raw_db)}
+
+
 @app.post("/__preview__/restart-state")
 async def restart_state():
     """Só na prévia: simula o reinício do processo (perde-se o estado em memória; a base de dados fica)."""

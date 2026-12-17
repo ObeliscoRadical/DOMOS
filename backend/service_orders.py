@@ -12,6 +12,7 @@ import logging
 import os
 import asyncio
 import httpx
+import demo_core
 import jwt
 from multitenancy import resolve_company_context
 
@@ -38,8 +39,8 @@ _GCREDS_PATH = Path(__file__).parent / 'google_credentials.json'
 # ── helpers ──────────────────────────────────────────────────────────
 async def send_telegram_notification(message: str):
     """Send notification via MANAGER bot (orders, invoices, system alerts)."""
-    if not MANAGER_BOT_TOKEN or not TELEGRAM_ADMIN_CHAT_ID:
-        return
+    if demo_core.outbound_blocked() or not MANAGER_BOT_TOKEN or not TELEGRAM_ADMIN_CHAT_ID:
+        return   # demonstração: nunca contacta o Telegram real
     try:
         url = f"https://api.telegram.org/bot{MANAGER_BOT_TOKEN}/sendMessage"
         async with httpx.AsyncClient(timeout=10.0) as client:
@@ -54,7 +55,7 @@ async def send_telegram_notification(message: str):
 
 async def send_ponto_notification(message: str):
     """Send notification via PONTO bot (attendance only)."""
-    if not PONTO_BOT_TOKEN or not TELEGRAM_ADMIN_CHAT_ID:
+    if demo_core.outbound_blocked() or not PONTO_BOT_TOKEN or not TELEGRAM_ADMIN_CHAT_ID:
         return
     try:
         url = f"https://api.telegram.org/bot{PONTO_BOT_TOKEN}/sendMessage"
@@ -70,6 +71,8 @@ async def send_ponto_notification(message: str):
 
 async def send_email_raw(to_email: str, subject: str, html: str):
     """Send email via Emergent native email service (same as CEO AI)."""
+    if demo_core.outbound_blocked():
+        return False   # demonstração: nunca envia e-mail real
     if not EMAIL_KEY:
         logger.warning("EMERGENT_EMAIL_KEY not set — email skipped")
         return False

@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 import logging
 import os
 import json
+import demo_core
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +36,8 @@ class PushMessage(BaseModel):
 
 async def send_push_to_user(db, user_id: str, message: PushMessage):
     """Send push notification to all subscriptions of a user."""
+    if demo_core.outbound_blocked():
+        return 0   # demonstração: nunca envia push real
     if not VAPID_PRIVATE_KEY or not VAPID_PUBLIC_KEY:
         logger.warning("VAPID keys not configured — push skipped")
         return 0

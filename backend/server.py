@@ -25,6 +25,7 @@ from collections import defaultdict, deque
 from functools import lru_cache
 from io import BytesIO
 from PIL import Image
+import demo_core
 from multitenancy import (
     MultiTenantDatabase,
     ensure_company_indexes,
@@ -158,18 +159,24 @@ def hash_password(password: str) -> str:
 def verify_password(plain: str, hashed: str) -> bool:
     return bcrypt.checkpw(plain.encode("utf-8"), hashed.encode("utf-8"))
 
-def create_access_token(user_id: str, email: str) -> str:
+def _cap_exp(exp, cap):
+    """Demonstração: nenhum token vive para lá do prazo (defesa em profundidade; a decisão é sempre do servidor)."""
+    cap_dt = demo_core.parse_dt(cap) if cap else None
+    return min(exp, cap_dt) if cap_dt else exp
+
+
+def create_access_token(user_id: str, email: str, exp_cap=None) -> str:
     payload = {
         "sub": user_id, "email": email,
-        "exp": datetime.now(timezone.utc) + timedelta(minutes=60),
+        "exp": _cap_exp(datetime.now(timezone.utc) + timedelta(minutes=60), exp_cap),
         "type": "access"
     }
     return jwt.encode(payload, get_jwt_secret(), algorithm=JWT_ALGORITHM)
 
-def create_refresh_token(user_id: str) -> str:
+def create_refresh_token(user_id: str, exp_cap=None) -> str:
     payload = {
         "sub": user_id,
-        "exp": datetime.now(timezone.utc) + timedelta(days=7),
+        "exp": _cap_exp(datetime.now(timezone.utc) + timedelta(days=7), exp_cap),
         "type": "refresh"
     }
     return jwt.encode(payload, get_jwt_secret(), algorithm=JWT_ALGORITHM)
@@ -200,6 +207,8 @@ async def get_current_user(request: Request):
             "module_permissions": user.get("module_permissions") or default_modules_for_role(user.get("role", "consulta")),
             **company_context,
         }
+    except HTTPException:
+        raise
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=401, detail="Token expirado")
     except jwt.InvalidTokenError:
@@ -343,9 +352,10 @@ async def login(input: LoginInput, request: Request, response: Response):
         raise HTTPException(status_code=401, detail="Email ou password incorretos")
 
     user_id = str(user["_id"])
-    access_token = create_access_token(user_id, email)
-    refresh_token = create_refresh_token(user_id)
-    company_context = await resolve_company_context(raw_db, user, preferred_company_id=get_requested_company_id(request))
+    company_context = await resolve_company_context(raw_db, user, preferred_company_id=get_requested_company_id(request))   # demonstração terminada → 401
+    cap = company_context.get("demo_expires_at")
+    access_token = create_access_token(user_id, email, cap)
+    refresh_token = create_refresh_token(user_id, cap)
 
     response.set_cookie(key="access_token", value=access_token, httponly=True, secure=True, samesite="none", max_age=3600, path="/")
     response.set_cookie(key="refresh_token", value=refresh_token, httponly=True, secure=True, samesite="none", max_age=604800, path="/")
@@ -486,8 +496,8 @@ async def refresh(request: Request, response: Response):
         if not user:
             raise HTTPException(status_code=401, detail="Utilizador não encontrado")
         user_id = str(user["_id"])
-        access_token = create_access_token(user_id, user["email"])
-        company_context = await resolve_company_context(raw_db, user, preferred_company_id=get_requested_company_id(request))
+        company_context = await resolve_company_context(raw_db, user, preferred_company_id=get_requested_company_id(request))   # demonstração terminada → 401
+        access_token = create_access_token(user_id, user["email"], company_context.get("demo_expires_at"))
         response.set_cookie(key="access_token", value=access_token, httponly=True, secure=True, samesite="none", max_age=3600, path="/")
         set_active_company_cookie(response, company_context.get("company_id"))
         return {
@@ -732,6 +742,7 @@ async def public_get_proposal(token: str):
     proposal = await db.proposals.find_one({"sign_token": token}, {"_id": 0, "sign_token": 0})
     if not proposal:
         raise HTTPException(status_code=404, detail="Link de proposta inválido ou expirado")
+    await demo_core.assert_company_live(raw_db, proposal.get("company_id"))   # demonstração terminada → o link morre com ela
     # Load settings for display (payment terms, etc)
     settings_doc = await db.proposal_settings.find_one({}, {"_id": 0}) or {}
     return {"proposal": proposal, "settings": settings_doc}
@@ -748,6 +759,7 @@ async def public_sign_proposal(token: str, input: SignatureInput, request: Reque
     proposal = await db.proposals.find_one({"sign_token": token}, {"_id": 0})
     if not proposal:
         raise HTTPException(status_code=404, detail="Link de proposta inválido ou expirado")
+    await demo_core.assert_company_live(raw_db, proposal.get("company_id"))
     if proposal.get("sign_status") == "signed":
         raise HTTPException(status_code=400, detail="Proposta já foi assinada")
     if not input.signature_data or not input.signature_data.startswith("data:image"):
@@ -4734,6 +4746,8 @@ async def _build_unique_company_slug(name: str) -> str:
 async def create_company(input: CompanyCreateInput, user=Depends(get_current_user)):
     if user.get("role") != "admin":
         raise HTTPException(status_code=403, detail="Sem permissao")
+    if user.get("is_demo"):
+        raise HTTPException(status_code=403, detail="Não disponível numa demonstração.")
 
     name = (input.name or "").strip()
     if not name:
@@ -5360,6 +5374,9 @@ async def startup():
     await raw_db.cfo_virtual_simulations.create_index([("company_id", 1), ("created_at", 1)])
     if migration_stats:
         logger.info(f"Migração multiempresa fase 1 aplicada: {migration_stats}")
+    # Eliminação das demonstrações terminadas (idempotente; o acesso já é recusado pelo servidor mesmo sem este job)
+    from demo_tenants import run_demo_janitor
+    app.state.demo_janitor = asyncio.create_task(run_demo_janitor(raw_db))
     # Start Telegram bot scheduler (commands + payment reminders)
     from telegram_scheduler import run_telegram_scheduler
     asyncio.create_task(run_telegram_scheduler(db))
@@ -5367,6 +5384,12 @@ async def startup():
 
 app.include_router(api_router)
 app.include_router(public_router)
+
+# Demonstrações de 24 h (só Super Admin; ver demo_tenants.py)
+from demo_tenants import create_demo_router
+app.include_router(create_demo_router(
+    get_current_user, raw_db, hash_password, DEFAULT_SYSTEM_SETTINGS, default_modules_for_role("admin"),
+    lambda: (os.environ.get("FRONTEND_URL") or "").split(",")[0].strip()))
 
 # Payroll module
 from payroll import create_payroll_router
@@ -5499,4 +5522,7 @@ async def security_hardening_middleware(request: Request, call_next):
 
 @app.on_event("shutdown")
 async def shutdown():
+    task = getattr(app.state, "demo_janitor", None)
+    if task:
+        task.cancel()
     client.close()

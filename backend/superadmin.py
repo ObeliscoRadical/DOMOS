@@ -97,7 +97,7 @@ def create_superadmin_router(db, get_current_user, raw_db):
     async def get_saas_metrics(user=Depends(require_superadmin)):
         """Calcula métricas consolidadas do SaaS (MRR, ARR, clientes, utilizadores, obras e faturas)."""
         # Obter todas as empresas
-        companies_cursor = raw_db.companies.find({}, {"_id": 0})
+        companies_cursor = raw_db.companies.find({"is_demo": {"$ne": True}}, {"_id": 0})   # demonstrações nunca contam como receita/clientes
         companies = await companies_cursor.to_list(1000)
 
         from entitlements import resolve_effective_plan

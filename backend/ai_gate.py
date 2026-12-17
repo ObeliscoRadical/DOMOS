@@ -12,6 +12,7 @@ from typing import Any, Dict, Optional
 
 from fastapi import HTTPException
 
+import demo_core
 from entitlements import AI_MODULES, PLANS_METADATA, resolve_effective_plan, is_ai_module_allowed
 
 _raw_db = None  # definido por init_ai_gate() no arranque
@@ -50,6 +51,8 @@ async def require_ai_module(user: Dict[str, Any], module_key: str, raw_db=None) 
     if module_key not in AI_MODULES:
         raise HTTPException(status_code=403, detail="Módulo de IA desconhecido")
     company_id = (user or {}).get("company_id")
+    if (user or {}).get("is_demo") and not demo_core.demo_ai_enabled():
+        raise HTTPException(status_code=503, detail="A IA real não está ativa na demonstração (credenciais de IA não validadas para demonstrações).")
     if not await has_ai_module(raw, company_id, module_key):
         eff = await get_company_effective_plan(raw, company_id)
         needed = PLANS_METADATA[AI_MODULES[module_key]["min_plan"]]["name"]
