@@ -63,6 +63,7 @@ import ContasPrevistasPage from "./pages/ContasPrevistasPage";
 import CustosRecorrentesPage from "./pages/CustosRecorrentesPage";
 import CfoVirtualPage from "./pages/CfoVirtualPage";
 import PlanosPage from "./pages/PlanosPage";
+import QaZeroPage from "./pages/QaZeroPage";
 import SuperAdminPage from "./pages/SuperAdminPage";
 import PrivacidadePage from "./pages/PrivacidadePage";
 import TechLayout from "./components/TechLayout";
@@ -275,6 +276,7 @@ function App() {
                 <Route path="/pipeline" element={<ProtectedRoute module="obras"><PipelinePage /></ProtectedRoute>} />
                 <Route path="/ponto-equilibrio" element={<ProtectedRoute module="ponto_equilibrio"><PontoEquilibrioPage /></ProtectedRoute>} />
                 <Route path="/contabilista" element={<ProtectedRoute module="contabilista"><ContabilistaPage /></ProtectedRoute>} />
+                <Route path="/qa-start" element={<PlanosProtectedRoute><QaZeroPage /></PlanosProtectedRoute>} />
                 <Route path="/planos" element={<PlanosProtectedRoute><PlanosPage /></PlanosProtectedRoute>} />
                 <Route path="/faturacao" element={<PlanosProtectedRoute><PlanosPage /></PlanosProtectedRoute>} />
                 <Route path="/definicoes" element={<ProtectedRoute module="configuracoes"><DefinicoesPage /></ProtectedRoute>} />

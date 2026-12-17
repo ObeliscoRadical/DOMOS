@@ -5506,6 +5506,12 @@ app.include_router(create_cfo_virtual_router(db, get_current_user))
 from billing import create_billing_router
 app.include_router(create_billing_router(db, get_current_user))
 
+# Percurso QA separado: Checkout Stripe de 0 € (Start, conta nova, token de uso único). Desligado por omissão.
+import stripe as _stripe_mod
+from qa_zero_checkout import create_qa_zero_routers
+for _r in create_qa_zero_routers(db, get_current_user, _stripe_mod):
+    app.include_router(_r)
+
 # Super Admin / Master SaaS Backoffice
 from superadmin import create_superadmin_router
 app.include_router(create_superadmin_router(db, get_current_user, raw_db))

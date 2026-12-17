@@ -444,6 +444,12 @@ def create_billing_router(db, get_current_user):
         if etype not in ("checkout.session.completed", "checkout.session.async_payment_succeeded"):
             return {"received": True, "ignored": etype}
         obj = event["data"]["object"]
+        if (obj.get("metadata") or {}).get("qa_zero") == "true":
+            # percurso QA separado (qa_zero_checkout.py): validação própria e estrita; nunca passa pela validação pública
+            import qa_zero_checkout
+            if qa_zero_checkout.PROCESSOR is None:
+                return {"received": True, "ignored": "qa_zero_unavailable"}
+            return await qa_zero_checkout.PROCESSOR(event)
         if obj.get("payment_status") != "paid":
             return {"received": True, "ignored": "not_paid"}
         session_id = obj.get("id")
