@@ -1,0 +1,39 @@
+# Checkout Stripe live de 0 € (QA, só Start) — percurso separado
+
+Objetivo: o Diego fazer **ele próprio** um Checkout Stripe live de total 0 €, para o plano **Start**, numa **conta nova**, sem
+cobrança e sem abrir as vendas públicas. Código em `backend/qa_zero_checkout.py`; o checkout público e a sua validação não mudam.
+
+## Garantias (todas no servidor)
+- **Desligado por omissão.** Só funciona com `QA_ZERO_CHECKOUT_ENABLED=true` **e** configuração Stripe válida (`STRIPE_MODE` explícito
+  coerente com a chave e `STRIPE_WEBHOOK_SECRET`). Não depende de `CHECKOUT_ENABLED` (as vendas públicas podem ficar fechadas).
+  Desligado, todas as rotas respondem 404 e o webhook ignora sessões marcadas QA.
+- **Token privado aleatório de uso único** (`qz_` + 256 bits), criado por Super Admin; só o SHA-256 fica guardado e o token em
+  claro é mostrado uma vez. Expira (24 h por omissão, máx. 72 h) e pode ser revogado.
+- **Reivindicado após login** e amarrado **atomicamente** ao primeiro utilizador/empresa: a troca `issued → claimed` é um
+  `find_one_and_update`; uma empresa e um utilizador só se amarram uma vez. Só é aceite uma conta **criada depois da emissão do
+  token**, sem plano, sem pagamentos/reservas/tentativas, não demo, administradora e com uma única empresa. Super Admin não reivindica.
+  Falhas repetidas (5/hora) dão 429; todas as recusas têm a mesma mensagem.
+- **Origem:** se o pedido trouxer `Origin`, tem de ser um dos `FRONTEND_URL`.
+- **Cupão:** criado pelo servidor (`percent_off=100`, `duration=once`, `max_redemptions=1`, id derivado do token). Sem `customer_email`
+  (o Stripe pede o e-mail na página). Sessão `mode=payment`, EUR, 15,90 €, metadados `qa_zero`.
+- **Webhook** (depois de assinatura e `livemode` do evento **e** da sessão): só ativa o Start se coincidirem token em
+  `session_created`, tenant, tentativa, reserva (`session_id`), `client_reference_id`, EUR, `amount_subtotal == 1590`,
+  `amount_total == 0`, `payment_status == no_payment_required` **e** o Stripe (retrieve com `total_details.breakdown`) confirmar o
+  desconto do cupão esperado (1590) e o cupão ser 100 % / 1 uso / `once`. Qualquer divergência → `needs_review`, nada ativado.
+  Falha a verificar no Stripe → 503 (o Stripe reenvia). Ativação idempotente (`stripe_payments` único por sessão + claim de Start).
+- Fora deste percurso um total 0 **continua a não ativar nada** (`not_paid` / `amount_mismatch`). Sem bypass para contas pagas ou demo.
+
+## Como usar (Diego)
+1. Configurar (Render): `QA_ZERO_CHECKOUT_ENABLED=true` (o resto da configuração live já existe; `CHECKOUT_ENABLED` pode ficar `false`).
+   O endpoint de webhook já subscreve `checkout.session.completed` (o evento de total 0 é o mesmo).
+2. Como Super Admin: `POST /api/superadmin/qa-zero/tokens` `{"ttl_hours": 2}` → guardar o `token`.
+   *(Alternativa sem rota: `QA_ZERO_TOKEN_SHA256=<sha256 hex>` + `QA_ZERO_NOT_BEFORE` + `QA_ZERO_EXPIRES_AT` em ISO-8601 com fuso.)*
+3. **Depois** de emitido o token, registar uma conta nova e fazer login.
+4. Abrir `/qa-start`, colar o token, «Reivindicar», «Abrir checkout de 0 €» e concluir no Stripe.
+5. Confirmar: Start ativo na conta (sem módulos de IA). Desligar `QA_ZERO_CHECKOUT_ENABLED` no fim.
+
+## Não verificado contra o Stripe real
+Testado só com Stripe falso. A confirmar na primeira execução: que uma sessão `payment` com cupão 100 % fecha sem cartão e que
+`checkout.session.completed` chega com `payment_status = no_payment_required`, `amount_subtotal = 1590`, `amount_total = 0`, e que
+`total_details.breakdown.discounts[].discount.coupon.id` existe no retrieve expandido. Se o Stripe devolver outra forma, o webhook
+recusa (`needs_review`) sem ativar; nesse caso o Super Admin pode ativar o Start manualmente.
