@@ -5355,6 +5355,9 @@ async def seed_admin():
     from superadmin import bootstrap_admin
     result = await bootstrap_admin(raw_db, get_default_company_id() or "", hash_password)
     logger.info("Bootstrap do Super Admin: %s", result)
+    from superadmin import grant_existing_superadmin, count_superadmins
+    logger.info("Promoção explícita de conta existente: %s", await grant_existing_superadmin(raw_db))
+    logger.info("Super Admins persistidos na base: %s", await count_superadmins(raw_db))   # só a contagem (verificação sem shell)
     await db.users.create_index("email", unique=True)
 
 @app.on_event("startup")

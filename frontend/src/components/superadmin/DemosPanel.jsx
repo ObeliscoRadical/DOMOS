@@ -16,9 +16,11 @@ export default function DemosPanel() {
   const [demos, setDemos] = useState([]);
   const [busy, setBusy] = useState(false);
   const [creds, setCreds] = useState(null);
+  const [aiInfo, setAiInfo] = useState(null);
+  const [aiReal, setAiReal] = useState(false);
 
   const load = useCallback(async () => {
-    try { const { data } = await api.get('/superadmin/demos'); setDemos(data.demos || []); } catch { /* sem permissão ou offline */ }
+    try { const { data } = await api.get('/superadmin/demos'); setDemos(data.demos || []); setAiInfo(data.ai || null); } catch { /* sem permissão ou offline */ }
   }, []);
   useEffect(() => { load(); const t = setInterval(load, 30000); return () => clearInterval(t); }, [load]);
 
@@ -26,7 +28,7 @@ export default function DemosPanel() {
     if (busy) return;
     setBusy(true);
     try {
-      const { data } = await api.post('/superadmin/demos');
+      const { data } = await api.post('/superadmin/demos', { ai_real: !!(aiReal && aiInfo && aiInfo.real_ai_available) });
       setCreds(data);
       await load();
     } catch (e) {
@@ -53,7 +55,15 @@ export default function DemosPanel() {
             e a IA real só funciona se estiver validada para demonstrações.
           </CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent className="space-y-3">
+          {aiInfo && aiInfo.real_ai_available ? (
+            <label className="flex items-center gap-2 text-sm text-zinc-300" data-testid="demo-ai-real-option">
+              <input type="checkbox" checked={aiReal} onChange={(e) => setAiReal(e.target.checked)} />
+              Ativar IA real nesta demonstração (máx. {aiInfo.limits.max_calls} chamadas e {aiInfo.limits.max_cost_eur} € estimados)
+            </label>
+          ) : (
+            <p className="text-xs text-zinc-500" data-testid="demo-ai-off-note">IA real desligada nas demonstrações (modo seguro por omissão): os módulos de IA respondem «não ativa».</p>
+          )}
           <Button data-testid="create-demo-button" onClick={create} disabled={busy} className="rounded-xl">
             {busy ? 'A criar…' : 'Criar demonstração de 24 horas'}
           </Button>

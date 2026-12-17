@@ -39,3 +39,18 @@ O privilégio é só `is_superadmin: true` persistido. Para a conta existente (q
 
 ## Testes
 `cd backend && python -m pytest tests/test_demo_tenants.py -q` — relógio controlado (1 µs antes / exatamente no prazo / depois) em API, login, refresh, técnico, links públicos e ficheiros; utilizador comum negado; isolamento; integrações e IA; eliminação com repetição após falha e após «reinício»; proteção de empresas reais, pagantes, padrão e utilizadores partilhados; recusa sem marcador; revogação; criação falhada sem restos; checkout recusado mesmo com pagamentos ativos; script de Super Admin.
+
+
+## IA real nas demonstrações (opção controlada) — modo seguro vs modo real
+**Por omissão: IA real desligada.** Os módulos de IA da demonstração respondem 503 «não ativa» (isto **não** é IA simulada: não
+devolve resultados de exemplo; a interface mostra a nota «IA real desligada»). Simular respostas por módulo ficou fora de âmbito.
+O modo real só liga com TODAS as condições (`backend/demo_ai.py`):
+1. `DEMO_AI_ENABLED=true`, `DEMO_AI_COST_AUTHORIZATION=<referência de quem autorizou o custo>` e limites explícitos
+   `DEMO_AI_MAX_CALLS_PER_DEMO` (≤30), `DEMO_AI_MAX_COST_EUR_PER_DEMO` (≤1,00) e `DEMO_AI_GLOBAL_DAILY_CALLS` (≤200); sem valores por
+   omissão; inválidos ou acima dos tetos ⇒ desligada.
+2. O Super Admin cria a demonstração com a opção «IA real» (`ai_real`); outras demonstrações continuam sem IA.
+3. Só funcionalidades com tarifa versionada (as que usam `gemini-3.1-pro-preview`); orçamentos (`gpt-5.2`) e CFO (`gpt-5.4`) ficam
+   recusadas até haver tarifa, porque o custo não seria delimitável.
+4. Reserva atómica antes da chamada (por demonstração e global diária); o 429 não chama o fornecedor; a reserva não é devolvida se o
+   fornecedor falhar. O custo é **estimado** (perfil versionado), nunca medido. Nenhuma outra integração externa é permitida.
+Testes: `tests/test_recovery_and_demo_ai.py`.

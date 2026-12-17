@@ -48,9 +48,14 @@ def _iso(dt):
     return dt.isoformat()
 
 
-async def create_demo(raw_db, creator: dict, hash_password, default_settings: dict, default_modules: dict, base_url: str = "") -> dict:
+async def create_demo(raw_db, creator: dict, hash_password, default_settings: dict, default_modules: dict, base_url: str = "", ai_real: bool = False) -> dict:
     """Cria o tenant de demonstração. Devolve as credenciais (única vez)."""
     now = now_utc()
+    if ai_real:
+        import demo_ai
+        if demo_ai.config() is None:
+            raise HTTPException(status_code=409, detail={"code": "demo_ai_not_authorized",
+                "message": "IA real nas demonstrações não está autorizada/configurada neste ambiente (limites e custo). A demonstração pode ser criada sem IA real."})
     rows = await raw_db.demo_tenants.find({"state": {"$in": ["active", "purging", "failed"]}}).to_list(1000)
     active = sum(1 for r in rows if (demo_core.parse_dt(r.get("expires_at")) or now) > now)
     if active >= MAX_ACTIVE_DEMOS:
@@ -72,7 +77,8 @@ async def create_demo(raw_db, creator: dict, hash_password, default_settings: di
         "created_at": _iso(now),
     }
     registry = {"_id": demo_id, "company_id": company_id, "created_at": _iso(now), "expires_at": _iso(expires),
-                "created_by": creator.get("id"), "state": "active", "attempts": 0, "next_attempt_at": _iso(expires),
+                "created_by": creator.get("id"), "state": "active", "attempts": 0,
+                "ai_real": bool(ai_real), "ai_calls": 0, "ai_cost_est_eur": 0.0, "next_attempt_at": _iso(expires),
                 "events": [{"at": _iso(now), "event": "created"}]}
     await raw_db.demo_tenants.insert_one(registry)
     try:
@@ -91,7 +97,7 @@ async def create_demo(raw_db, creator: dict, hash_password, default_settings: di
     logger.info("Demonstração %s criada (expira %s)", demo_id, _iso(expires))
     return {"demo_id": demo_id, "company_id": company_id, "email": email, "password": password, "expires_at": _iso(expires),
             "valid_hours": DEMO_MAX_HOURS, "login_url": (base_url.rstrip("/") + "/") if base_url else "/",
-            "password_shown_once": True}
+            "password_shown_once": True, "ai_real": bool(ai_real)}
 
 
 def _upload_files_for(docs) -> set:
@@ -220,7 +226,7 @@ async def run_demo_janitor(raw_db, interval: int = 60):
 
 
 class CreateDemoInput(BaseModel):
-    pass
+    ai_real: bool = False      # IA real nesta demonstração: só com configuração e custo autorizados no ambiente (demo_ai)
 
 
 def create_demo_router(get_current_user, raw_db, hash_password, default_settings, default_modules, base_url_fn):
@@ -233,8 +239,8 @@ def create_demo_router(get_current_user, raw_db, hash_password, default_settings
         return user
 
     @router.post("")
-    async def create(response: Response, _: CreateDemoInput = None, user=Depends(require_superadmin)):
-        out = await create_demo(raw_db, user, hash_password, default_settings, default_modules, base_url_fn())
+    async def create(response: Response, body: CreateDemoInput = None, user=Depends(require_superadmin)):
+        out = await create_demo(raw_db, user, hash_password, default_settings, default_modules, base_url_fn(), ai_real=bool(body and body.ai_real))
         response.headers["Cache-Control"] = "no-store"
         return out
 
@@ -249,8 +255,10 @@ def create_demo_router(get_current_user, raw_db, hash_password, default_settings
             out.append({"demo_id": r["_id"], "created_at": r.get("created_at"), "expires_at": r.get("expires_at"),
                         "seconds_left": 0 if ended else int((exp - now).total_seconds()),
                         "status": r.get("state") if r.get("state") in ("purged", "anomaly") else ("terminada" if ended else "ativa"),
-                        "purge_state": r.get("state"), "attempts": r.get("attempts", 0)})
-        return {"demos": out}
+                        "purge_state": r.get("state"), "attempts": r.get("attempts", 0),
+                        "ai_real": bool(r.get("ai_real")), "ai_calls": r.get("ai_calls", 0), "ai_cost_est_eur": round(r.get("ai_cost_est_eur", 0.0), 4)})
+        import demo_ai
+        return {"demos": out, "ai": demo_ai.status()}
 
     @router.post("/{demo_id}/revoke")
     async def revoke(demo_id: str, user=Depends(require_superadmin)):

@@ -9,7 +9,7 @@ import logging
 import os
 import bcrypt
 from bson import ObjectId
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
@@ -83,7 +83,49 @@ class CompanyStatusInput(BaseModel):
 
 
 class PasswordResetInput(BaseModel):
-    new_password: str
+    new_password: Optional[str] = None   # omitido ⇒ o servidor gera uma palavra-passe forte e mostra-a UMA vez
+    confirm_email: Optional[str] = None  # obrigatório se o alvo for um Super Admin (confirmação explícita)
+
+
+def _email_digest(email: str) -> str:
+    import hashlib
+    return hashlib.sha256((email or "").lower().encode()).hexdigest()[:10]
+
+
+async def grant_existing_superadmin(raw_db) -> str:
+    """
+    Promoção EXPLÍCITA de uma conta existente a Super Admin, sem shell (Render): só com SUPERADMIN_GRANT_EMAIL e
+    SUPERADMIN_GRANT_CONFIRM_EMAIL iguais (definidos por quem controla o ambiente). Nunca deduz, nunca por e-mail presumido:
+      • exatamente 1 utilizador com esse e-mail; nunca conta de demonstração; só faz ``$set is_superadmin`` (sem tocar em senha/papel);
+      • idempotente; falhas/recusas nunca impedem o arranque; auditoria em ``admin_audit`` com hash curto (sem e-mail).
+    Devolve: disabled | granted | already | refused:<motivo>.  Depois de concluído, remover as duas variáveis.
+    """
+    email = (os.environ.get("SUPERADMIN_GRANT_EMAIL") or "").strip().lower()
+    confirm = (os.environ.get("SUPERADMIN_GRANT_CONFIRM_EMAIL") or "").strip().lower()
+    if not email and not confirm:
+        return "disabled"
+    if not email or email != confirm or "@" not in email:
+        return "refused:confirmacao_nao_coincide"
+    try:
+        users = await raw_db.users.find({"email": email}).to_list(5)
+        if len(users) != 1:
+            return "refused:utilizador_nao_unico_ou_inexistente"
+        u = users[0]
+        if u.get("is_demo") or str(u.get("email", "")).endswith("@demo.domus.invalid"):
+            return "refused:conta_de_demonstracao"
+        if u.get("is_superadmin") is True:
+            return "already"
+        await raw_db.users.update_one({"_id": u["_id"], "email": email}, {"$set": {"is_superadmin": True}})
+        await raw_db.admin_audit.insert_one({"at": datetime.now(timezone.utc).isoformat(), "action": "superadmin_grant_env",
+                                             "target_digest": _email_digest(email), "target_user_id": str(u.get("id") or u["_id"])})
+        return "granted"
+    except Exception as e:  # noqa: BLE001
+        logger.error("Promoção explícita não concluída (%s)", type(e).__name__)
+        return "refused:erro"
+
+
+async def count_superadmins(raw_db) -> int:
+    return await raw_db.users.count_documents({"$or": [{"is_superadmin": True}, {"role": {"$in": ["superadmin", "master", "founder"]}}]})
 
 
 def create_superadmin_router(db, get_current_user, raw_db):
@@ -258,24 +300,44 @@ def create_superadmin_router(db, get_current_user, raw_db):
         return {"success": True, "status": input.status, "message": f"Empresa marcada como {input.status}"}
 
     @superadmin_router.post("/companies/{company_id}/reset-password")
-    async def reset_company_owner_password(company_id: str, input: PasswordResetInput, user=Depends(require_superadmin)):
-        """Redefine a password do utilizador administrador da empresa."""
-        if len(input.new_password) < 6:
-            raise HTTPException(status_code=400, detail="A password deve ter pelo menos 6 caracteres")
-
+    async def reset_company_owner_password(company_id: str, input: PasswordResetInput, response: Response, user=Depends(require_superadmin)):
+        """
+        Redefine a palavra-passe do administrador da empresa. Sem ``new_password`` o servidor gera uma forte e devolve-a UMA vez
+        (no-store). Alvo Super Admin exige ``confirm_email`` igual ao do alvo; contas de demonstração são recusadas.
+        Auditoria em ``admin_audit`` sem e-mail nem palavra-passe.
+        """
         owner = await raw_db.users.find_one({"$or": [{"company_id": company_id}, {"company_access_ids": company_id}], "role": "admin"})
         if not owner:
-            # Fallback para qualquer user da empresa
             owner = await raw_db.users.find_one({"$or": [{"company_id": company_id}, {"company_access_ids": company_id}]})
-        
         if not owner:
             raise HTTPException(status_code=404, detail="Nenhum utilizador encontrado para esta empresa")
-
-        password_hash = bcrypt.hashpw(input.new_password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+        if owner.get("is_demo"):
+            raise HTTPException(status_code=403, detail="As contas de demonstração não têm recuperação de palavra-passe.")
+        if is_superadmin_user(owner) and (input.confirm_email or "").strip().lower() != str(owner.get("email", "")).lower():
+            raise HTTPException(status_code=409, detail={"code": "confirm_email_required",
+                                "message": "O alvo é um Super Admin: confirme o e-mail exato da conta (confirm_email)."})
+        generated = input.new_password is None
+        if generated:
+            from demo_tenants import generate_password
+            new_password = generate_password()
+        else:
+            new_password = input.new_password
+            if len(new_password) < 8:
+                raise HTTPException(status_code=400, detail="A password deve ter pelo menos 8 caracteres")
+        password_hash = bcrypt.hashpw(new_password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
         await raw_db.users.update_one({"_id": owner["_id"]}, {"$set": {"password_hash": password_hash, "updated_at": datetime.now(timezone.utc).isoformat()}})
-
-        logger.info("SuperAdmin %s reset password for user %s (%s)", user.get("email"), owner.get("email"), company_id)
-        return {"success": True, "message": f"Password redefinida com sucesso para o utilizador {owner.get('email')}"}
+        try:
+            await raw_db.admin_audit.insert_one({"at": datetime.now(timezone.utc).isoformat(), "action": "password_reset",
+                                                 "actor_id": user.get("id"), "target_digest": _email_digest(owner.get("email", "")),
+                                                 "generated": generated, "target_superadmin": is_superadmin_user(owner)})
+        except Exception:
+            logger.error("Auditoria de reposição não gravada")
+        logger.info("Palavra-passe redefinida (alvo %s)", _email_digest(owner.get("email", "")))
+        out = {"success": True, "message": f"Password redefinida com sucesso para o utilizador {owner.get('email')}"}
+        if generated:
+            response.headers["Cache-Control"] = "no-store"
+            out.update(password=new_password, password_shown_once=True)
+        return out
 
     @superadmin_router.get("/users")
     async def list_all_platform_users(search: Optional[str] = None, user=Depends(require_superadmin)):

@@ -151,8 +151,8 @@ export default function SuperAdminPage() {
 
   const handleSavePassword = async () => {
     if (!passwordModal.company || !passwordModal.newPassword) return;
-    if (passwordModal.newPassword.length < 6) {
-      toast.error('A password deve ter pelo menos 6 caracteres');
+    if (passwordModal.newPassword.length < 8) {
+      toast.error('A password deve ter pelo menos 8 caracteres');
       return;
     }
     setPasswordModal((prev) => ({ ...prev, loading: true }));
@@ -163,7 +163,8 @@ export default function SuperAdminPage() {
       toast.success(data?.message || 'Password redefinida com sucesso');
       setPasswordModal({ open: false, company: null, newPassword: '', loading: false });
     } catch (err) {
-      toast.error(err?.response?.data?.detail || 'Erro ao redefinir password');
+      const det = err?.response?.data?.detail;
+      toast.error((typeof det === 'string' ? det : det?.message) || 'Erro ao redefinir password');
       setPasswordModal((prev) => ({ ...prev, loading: false }));
     }
   };
