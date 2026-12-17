@@ -209,7 +209,7 @@ async function generatePDF(proposal, settings, logoBase64) {
   const notes = settings?.notes || '';
 
   // Compute condition lines (always include warranty + IVA)
-  const WARRANTY_LINE = 'Garantia de 2 anos sobre mão de obra e materiais fornecidos';
+  const WARRANTY_LINE = (settings?.warranty_text || '').trim();      // só a garantia que a própria empresa definiu (nunca por omissão)
   const IVA_LINE = proposal.vat_type === 'reverse_charge'
     ? (proposal.vat_legal_mention || 'IVA autoliquidado pelo adquirente — Art.º 2.º, n.º 1, al. j) do Código do IVA')
     : proposal.vat_type === 'reduced'
@@ -217,7 +217,7 @@ async function generatePDF(proposal, settings, logoBase64) {
     : 'Valores em EUR, IVA NÃO incluído (a acrescer à taxa legal em vigor)';
   const condLines = [
     `Proposta válida por ${validDays} dias`,
-    WARRANTY_LINE,
+    ...(WARRANTY_LINE ? [WARRANTY_LINE] : []),
     IVA_LINE,
     ...conditions.filter(c => {
       const l = c.toLowerCase();
@@ -431,7 +431,7 @@ export default function PropostasPage() {
       payment_methods: ['Transferência Bancaria', 'MB Way', 'Multibanco'],
       payment_split: '50% no início dos trabalhos, 50% na conclusao',
       validity_days: 30,
-      warranty_text: 'Garantia de 2 anos sobre mão de obra e materiais fornecidos',
+      warranty_text: '',
       conditions: ['Valores em EUR, IVA NAO incluído (a acrescer a taxa legal em vigor)', 'Material e mão de obra incluidos'],
       notes: '',
     });

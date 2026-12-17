@@ -22,8 +22,8 @@ def _few_demos():
     yield
 
 
-PRICED = ["contabilista_ia", "despesas_ia", "faturas_ia", "analise_bancaria_ia", "importacao_propostas_ia", "importacao_faturas_stock_ia"]
-UNPRICED = ["orcamentos_ia", "cfo_ia"]          # gpt-5.2 / gpt-5.4: sem tarifa validada ⇒ custo não delimitável
+PRICED = ["contabilista_ia", "despesas_ia", "faturas_ia", "orcamentos_ia", "analise_bancaria_ia", "importacao_propostas_ia", "importacao_faturas_stock_ia"]
+UNPRICED = ["orcamentos_ia", "cfo_ia"]          # só usado ao simular a ausência de tarifa
 
 
 def _demo_ai(client, owner, clean_env, **env):
@@ -72,8 +72,18 @@ def test_priced_modules_work_in_a_real_ai_demo_and_stop_at_the_ceiling(client, o
     assert reg["ai_calls"] == 1 and 0 < reg["ai_cost_est_eur"] <= 0.15       # reservou o PIOR caso, não a média
 
 
+def test_cfo_reaches_the_gate_and_reserves_its_larger_worst_case(client, owner, clean_env):
+    d, h = _demo_ai(client, owner, clean_env)
+    r = AI_CALLS["cfo_ia"](client, h)
+    assert r.status_code == 400 and "extrato" in r.json()["detail"]       # sem extrato não chega ao fornecedor (demo começa vazia)
+    reg = _db(lambda x: x.demo_tenants.find_one({"_id": d["demo_id"]}))
+    assert reg["ai_calls"] == 1 and 0.2 < reg["ai_cost_est_eur"] <= 0.35  # contexto até 100 000 tokens a 2,50 $/M + 4096 de saída a 15 $/M
+
+
 @pytest.mark.parametrize("module", UNPRICED)
 def test_modules_without_tariff_are_refused_with_a_clear_reason(client, owner, clean_env, module):
+    import ai_telemetry
+    clean_env.delitem(ai_telemetry.TARIFF_USD_PER_1K, {"orcamentos_ia": "gpt-5.2", "cfo_ia": "gpt-5.4"}[module])
     d, h = _demo_ai(client, owner, clean_env)
     LLMSpy.calls = 0
     r = AI_CALLS[module](client, h)
@@ -117,7 +127,7 @@ def test_provider_calls_in_a_demo_carry_output_and_time_ceilings(client, owner, 
     monkeypatch.setattr(llm_chat.LlmChat, "send_message", spy)
     d, h = _demo_ai(client, owner, clean_env)
     assert client.post("/api/contabilista/chat", json={"session_id": "s", "message": "x"}, headers=h).status_code == 200
-    assert seen["limits"] == {"max_output_tokens": 4096, "timeout_s": 60, "max_calls": 1, "used": 0}
+    assert seen["limits"] == {"max_output_tokens": 4096, "timeout_s": 60, "max_input_chars": 300000, "max_calls": 1, "used": 0}
     # cliente normal: sem limites impostos pela demo
     seen.clear()
     c = company_with(client, owner, "pro")
@@ -241,6 +251,19 @@ def test_call_plan_covers_every_module_and_flags_unbounded_ones():
     from entitlements import AI_MODULES
     assert set(demo_ai.CALL_PLAN) == set(AI_MODULES)
     costs = {m: demo_ai._worst_case_eur(m) for m in AI_MODULES}
-    assert costs["orcamentos_ia"] is None and costs["cfo_ia"] is None                     # sem tarifa ⇒ não delimitável
-    assert all(0 < costs[m] <= 0.15 for m in AI_MODULES if m not in ("orcamentos_ia", "cfo_ia"))
+    assert all(costs[m] is not None for m in AI_MODULES)                                   # todos os modelos têm tarifa
+    assert all(0 < costs[m] <= 0.15 for m in AI_MODULES if m != "cfo_ia") and 0.2 < costs["cfo_ia"] <= 0.35
     assert costs["analise_bancaria_ia"] > costs["importacao_propostas_ia"]                 # inclui os lotes de categorização
+
+
+def test_oversized_text_context_is_refused_before_reaching_the_provider():
+    import asyncio
+    from emergentintegrations.llm import chat as llm_chat
+    tok = ai_limits.DEMO_AI_CALL_LIMITS.set({"max_output_tokens": 4096, "timeout_s": 60, "max_input_chars": 300000, "max_calls": 3, "used": 0})
+    loop = asyncio.new_event_loop()
+    try:
+        chat = llm_chat.LlmChat(api_key="k", system_message="s").with_model("openai", "gpt-5.4")
+        with pytest.raises(RuntimeError, match="demasiado grande"):
+            loop.run_until_complete(chat._send_openai(llm_chat.UserMessage(text="x" * 300_001)))
+    finally:
+        ai_limits.DEMO_AI_CALL_LIMITS.reset(tok); loop.close()

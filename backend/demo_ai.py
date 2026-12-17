@@ -81,7 +81,7 @@ CALL_PLAN = {
     "despesas_ia": [("gemini-3.1-pro-preview", "file"), _MINI, _MINI],          # extrair (1 Gemini) OU categorizar em lotes (≤3 mini)
     "faturas_ia": [("gemini-3.1-pro-preview", "file")],
     "orcamentos_ia": [("gpt-5.2", "text")],
-    "cfo_ia": [("gpt-5.4", "text")],
+    "cfo_ia": [("gpt-5.4", "file")],       # contexto montado no servidor com os dados da demo: reserva o teto de 100 000 tokens
     "analise_bancaria_ia": [("gemini-3.1-pro-preview", "file"), _MINI, _MINI],   # PDF (1 Gemini) + categorização em lotes (≤2 mini)
     "importacao_propostas_ia": [("gemini-3.1-pro-preview", "file")],
     "importacao_faturas_stock_ia": [("gemini-3.1-pro-preview", "file")],
@@ -132,5 +132,5 @@ async def reserve(raw_db, company_id: str, module_key: str) -> None:
         await raw_db.demo_tenants.update_one({"_id": reg["_id"]}, {"$inc": {"ai_calls": -1, "ai_cost_est_eur": -est}})
         raise HTTPException(status_code=429, detail="Limite diário global de IA das demonstrações atingido.")
     # a partir daqui, qualquer chamada ao fornecedor neste pedido leva teto de saída e de duração
-    ai_limits.DEMO_AI_CALL_LIMITS.set({"max_output_tokens": ai_limits.DEMO_MAX_OUTPUT_TOKENS, "timeout_s": ai_limits.DEMO_CALL_TIMEOUT_S,
+    ai_limits.DEMO_AI_CALL_LIMITS.set({"max_output_tokens": ai_limits.DEMO_MAX_OUTPUT_TOKENS, "timeout_s": ai_limits.DEMO_CALL_TIMEOUT_S, "max_input_chars": ai_limits.DEMO_MAX_INPUT_CHARS,
                                        "max_calls": len(CALL_PLAN[module_key]), "used": 0})

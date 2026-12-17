@@ -18,7 +18,7 @@ const A = async (m, p, b, t) => { const r = await fetch(BASE + '/api' + p, { met
   ok('chamada de IA (falsa) autorizada no Complete', call.s === 200, String(call.s));
   const after = (await A('GET', '/superadmin/ops-overview', null, owner)).b;
   ok('Complete +1 e total +1, sem duplicar', after.accounts.by_plan.complete - before.accounts.by_plan.complete === 1 && after.accounts.total - before.accounts.total === 1);
-  ok('consumo +1 e custo desconhecido não é zero', after.ai.real.total.calls - before.ai.real.total.calls === 1 && JSON.stringify(after.ai.real.ranking_by_feature).includes('"cost_eur_known":null'));
+  ok('consumo +1 com custo ESTIMADO (tarifa versionada) e rotulado', after.ai.real.total.calls - before.ai.real.total.calls === 1 && after.ai.real.ranking_by_feature.find((f) => f.feature === 'orcamentos_ia').calls_cost_estimated >= 1 && after.ai.tariff_version === 'tarifa-2026-12-v2');
   ok('sem conteúdo de prompt nem e-mail na resposta', !JSON.stringify(after).includes('SEGREDO-PROMPT-XYZ') && !JSON.stringify(after).includes(`ops-${tag}`));
 
   const browser = await chromium.launch();
@@ -30,7 +30,7 @@ const A = async (m, p, b, t) => { const r = await fetch(BASE + '/api' + p, { met
   const num = async (t) => Number((await p.textContent(`[data-testid=${t}]`)).trim());
   ok('UI: contagens batem com a API', (await num('ops-total')) === after.accounts.total && (await num('ops-complete')) === after.accounts.by_plan.complete && (await num('ops-ai-total')) === after.ai.real.total.calls);
   ok('UI: rankings por modelo e funcionalidade visíveis', (await p.textContent('[data-testid=ops-models]')).includes('gpt-5.2') && (await p.textContent('[data-testid=ops-features]')).includes('orcamentos_ia'));
-  ok('UI: custo sem tarifa aparece «desconhecido», não 0', (await p.textContent('[data-testid=ops-features]')).includes('desconhecido'));
+  ok('UI: custo mostrado em euros com a tarifa versionada (sem «0» inventado)', /€/.test(await p.textContent('[data-testid=ops-features]')) && (await p.textContent('[data-testid=ops-ai-note]')).includes('tarifa-2026-12-v2'));
   await p.screenshot({ path: process.env.SHOTS ? `${process.env.SHOTS}/ops-overview.png` : '/tmp/ops-overview.png', fullPage: true }).catch(() => {});
   await browser.close();
   console.log(fails ? `FALHAS: ${fails}` : 'Tudo OK'); process.exit(fails ? 1 : 0);

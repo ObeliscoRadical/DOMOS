@@ -15,10 +15,13 @@ except ImportError:  # pragma: no cover
     DEMO_AI_CALL_LIMITS = None
 
 
-def _demo_limits():
-    """Limites da demonstração (ou None). Conta a chamada ao fornecedor e recusa as que excedem o plano da autorização."""
+def _demo_limits(size_chars: int = 0):
+    """Limites da demonstração (ou None). Conta a chamada ao fornecedor e recusa as que excedem o plano da autorização
+    ou o teto de texto enviado (o custo reservado assume ≤100 000 tokens de entrada)."""
     lim = DEMO_AI_CALL_LIMITS.get() if DEMO_AI_CALL_LIMITS is not None else None
     if lim is not None:
+        if size_chars > lim.get("max_input_chars", 300_000):
+            raise RuntimeError("Entrada demasiado grande para a demonstração (limite de custo).")
         lim["used"] = lim.get("used", 0) + 1
         if lim["used"] > lim["max_calls"]:
             raise RuntimeError("Limite de chamadas ao fornecedor de IA por pedido atingido (demonstração).")
@@ -131,7 +134,7 @@ class LlmChat:
                 "OPENAI_API_KEY não configurada."
             )
 
-        lim = _demo_limits()
+        lim = _demo_limits(len(self.system_message or '') + len(message.text or ''))
         client = AsyncOpenAI(
             api_key=api_key,
             **({"timeout": lim["timeout_s"], "max_retries": 0} if lim else {}),
@@ -177,7 +180,7 @@ class LlmChat:
                 "GEMINI_API_KEY não configurada."
             )
 
-        lim = _demo_limits()
+        lim = _demo_limits(len(self.system_message or '') + len(message.text or ''))
         client = genai.Client(
             api_key=api_key,
             **({"http_options": types.HttpOptions(timeout=int(lim["timeout_s"]) * 1000)} if lim else {}),
@@ -278,7 +281,7 @@ class LlmChat:
                     "OPENAI_API_KEY não configurada."
                 )
 
-            lim = _demo_limits()
+            lim = _demo_limits(len(self.system_message or '') + len(message.text or ''))
             client = AsyncOpenAI(
                 api_key=api_key,
                 **({"timeout": lim["timeout_s"], "max_retries": 0} if lim else {}),

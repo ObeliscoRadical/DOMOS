@@ -68,7 +68,7 @@ async def create_demo(raw_db, creator: dict, hash_password, default_settings: di
     name = f"Demonstração {tag.upper()}"
     company = {
         "id": company_id, "name": name, "slug": f"demo-{tag}", "subtitle": "", "phone": "", "email": email,
-        "website": "", "address": "", "nif": "", "activities": ["eletricidade"], "status": "active", "is_default": False,
+        "website": "", "address": "", "nif": "", "activities": ["outra"], "status": "active", "is_default": False,
         "is_demo": True, "demo_marker": DEMO_MARKER,
         "demo": {"id": demo_id, "created_at": _iso(now), "expires_at": _iso(expires), "created_by": creator.get("id"), "renewable": False},
         # Complete sem compra: o fim do período coincide com o prazo da demonstração (e o servidor recusa tudo depois).
@@ -84,7 +84,7 @@ async def create_demo(raw_db, creator: dict, hash_password, default_settings: di
     try:
         await raw_db.companies.insert_one(dict(company))
         await raw_db.system_settings.insert_one({
-            **default_settings, "company_id": company_id, "activities": ["eletricidade"],
+            **default_settings, "company_id": company_id, "activities": ["outra"],
             "company_info": {**(default_settings.get("company_info") or {}), "name": name, "subtitle": "", "phone": "", "email": email,
                              "website": "", "address": "", "nif": ""}})
         await raw_db.users.insert_one({

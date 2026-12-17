@@ -210,7 +210,7 @@ export default function PublicSignPage() {
                 </div>
               </div>
               <p className="text-xs text-zinc-600 leading-relaxed bg-zinc-50 border border-zinc-200 rounded-lg p-3">
-                {proposal.description || 'Proposta de serviços elétricos e de telecomunicações. Garantia de 2 anos sobre mão de obra e materiais fornecidos. Valores em euros, IVA não incluído.'}
+                {proposal.description || 'Proposta de serviços. Valores em euros, IVA não incluído.'}
               </p>
 
               {proposal.items && proposal.items.length > 0 && (

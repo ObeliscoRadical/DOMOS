@@ -19,15 +19,14 @@ const AI = {
   const demo = (await A('POST', '/superadmin/demos', { ai_real: true }, owner)).b;
   ok('demo criada com a opção «IA real» (permitida pela configuração da prévia)', demo && demo.ai_real === true);
   const T = (await A('POST', '/auth/login', { email: demo.email, password: demo.password })).b.access_token;
-  const res = {};
-  for (const [k, f] of Object.entries(AI)) { const r = await f(T); res[k] = r.s; }
-  const authorized = Object.entries(res).filter(([, s]) => ![401, 402, 403, 413, 429, 503].includes(s)).map(([k]) => k);
-  ok('6 módulos com tarifa chegam ao fornecedor (falso)', authorized.length === 6, JSON.stringify(res));
-  const refused = await Promise.all(['orcamentos_ia', 'cfo_ia'].map((k) => AI[k](T)));
-  ok('orçamentos (gpt-5.2) e CFO (gpt-5.4) recusados com motivo claro (sem tarifa)', refused.every((r) => r.s === 503 && /tarifa/.test(r.b.detail)));
+  const res = {}; const detail = {};
+  for (const k of ['contabilista_ia', 'despesas_ia', 'faturas_ia', 'orcamentos_ia', 'analise_bancaria_ia', 'importacao_propostas_ia', 'cfo_ia', 'importacao_faturas_stock_ia']) { const r = await AI[k](T); res[k] = r.s; detail[k] = r.b && r.b.detail; }
+  ok('6 módulos chegam ao fornecedor (falso), incluindo orçamentos (gpt-5.2) com tarifa oficial', ['contabilista_ia', 'despesas_ia', 'faturas_ia', 'orcamentos_ia', 'analise_bancaria_ia', 'importacao_propostas_ia'].every((k) => res[k] === 200), JSON.stringify(res));
+  ok('CFO (gpt-5.4) autorizado e reservado; sem extrato falha com 400 claro (demo vazia)', res.cfo_ia === 400 && /extrato/.test(detail.cfo_ia));
+  ok('teto de custo: a chamada seguinte recusa com 429 «Limite de IA» (reserva do pior caso ≤ 1 €)', res.importacao_faturas_stock_ia === 429 && /Limite/.test(detail.importacao_faturas_stock_ia));
   ok('ficheiro acima do limite (1 MB) recusado com 413', await (async () => { const f = new FormData(); f.append('file', new Blob([Buffer.concat([Buffer.from('89504e47', 'hex'), Buffer.alloc(1_100_000)])], { type: 'image/png' }), 'g.png'); return (await A('POST', '/expenses/extract', f, T)).s === 413; })());
   const mine = (await A('GET', '/superadmin/demos', null, owner)).b.demos.find((d) => d.demo_id === demo.demo_id);
-  ok('reserva por demo visível (chamadas e custo estimado de pior caso)', mine && mine.ai_calls === 6 && mine.ai_cost_est_eur > 0 && mine.ai_cost_est_eur <= 1, JSON.stringify([mine.ai_calls, mine.ai_cost_est_eur]));
+  ok('reserva por demo visível (chamadas e custo de pior caso, nunca acima de 1 €)', mine && mine.ai_calls === 7 && mine.ai_cost_est_eur > 0.8 && mine.ai_cost_est_eur <= 1, JSON.stringify([mine.ai_calls, mine.ai_cost_est_eur]));
 
   // fluxos completos + PDF no navegador
   let r = await A('POST', '/budgets', { title: 'Orçamento Demo', client_name: 'Cliente Fictício', client_phone: '910000000', items: [{ category: 'Cabos', name: 'Cabo 3x2.5', unit: 'm', quantity: 20, unit_cost: 1.5, margin: 0.6 }] }, T);

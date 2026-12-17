@@ -67,7 +67,8 @@ def test_plan_counts_do_not_duplicate_addon_and_demos_are_separate(client, owner
 
 
 # ── consumo real, isolamento real/demo, estimativa rotulada ───────────────────
-def test_real_calls_are_counted_daily_by_model_and_feature_with_estimated_cost(client, owner):
+def test_real_calls_are_counted_daily_by_model_and_feature_with_estimated_cost(client, owner, monkeypatch):
+    monkeypatch.delitem(ai_telemetry.TARIFF_USD_PER_1K, "gpt-5.2")        # simula um modelo sem tarifa: custo desconhecido, nunca zero
     before = _ops(client, owner)["ai"]["real"]
     c = company_with(client, owner, "pro")
     assert client.post("/api/price-lookup", json={"item_name": "Tomada"}, headers=c["headers"]).status_code == 200
@@ -79,12 +80,15 @@ def test_real_calls_are_counted_daily_by_model_and_feature_with_estimated_cost(c
     day = _row(real["daily"], "day", today)
     assert day and day["calls"] >= 2
     feat = _row(real["ranking_by_feature"], "feature", "orcamentos_ia")
-    assert feat and feat["calls_cost_unknown"] >= 1 and feat["cost_eur_known"] is None   # gpt-5.2 sem tarifa: NUNCA zero
+    b_feat = _row(before["ranking_by_feature"], "feature", "orcamentos_ia") or {"calls_cost_unknown": 0}
+    assert feat["calls_cost_unknown"] - b_feat["calls_cost_unknown"] == 1 and feat["cost_complete"] is False   # sem tarifa: desconhecido, nunca zero
+    ev = _db(lambda x: x.ai_usage_events.find_one({"company_id": c["company_id"], "module": "orcamentos_ia"}, {"_id": 0}))
+    assert ev["cost_status"] == "unknown" and ev["cost_eur"] is None
     ctb = _row(real["ranking_by_feature"], "feature", "contabilista_ia")
     assert ctb["calls_cost_estimated"] >= 1 and ctb["cost_eur_known"] > 0
     m_gem = _row(real["ranking_by_model"], "model", "gemini-3.1-pro-preview")
     m_gpt = _row(real["ranking_by_model"], "model", "gpt-5.2")
-    assert m_gem["priced"] is True and m_gpt["priced"] is False and m_gpt["cost_eur_known"] is None and m_gpt["cost_complete"] is False
+    assert m_gem["priced"] is True and m_gpt["priced"] is False and m_gpt["cost_complete"] is False
     # ranking ordenado por nº de chamadas
     calls = [r["calls"] for r in real["ranking_by_model"]]
     assert calls == sorted(calls, reverse=True)
@@ -142,8 +146,15 @@ def test_aggregate_never_counts_unknown_as_zero():
     assert ai_telemetry.aggregate([])["total"]["cost_eur_known"] is None
 
 
+def test_official_tariffs_for_the_two_openai_models_are_versioned_with_sources():
+    t = ai_telemetry.TARIFF_USD_PER_1K
+    assert t["gpt-5.2"] == {"input": 0.00175, "output": 0.014} and t["gpt-5.4"] == {"input": 0.0025, "output": 0.015}
+    assert all("developers.openai.com" in ai_telemetry.TARIFF_SOURCES[m] for m in ("gpt-5.2", "gpt-5.4"))
+    assert ai_telemetry.compute_cost("gpt-5.4", 1_000_000, 1_000_000, "measured")["cost_eur"] == round((2.5 + 15) * 0.92, 6)
+
+
 def test_compute_cost_needs_tariff_and_tokens():
-    assert ai_telemetry.compute_cost("gpt-5.4", 100, 100, "measured") == {"cost_status": "unknown", "cost_eur": None}
+    assert ai_telemetry.compute_cost("modelo-sem-tarifa", 100, 100, "measured") == {"cost_status": "unknown", "cost_eur": None}
     assert ai_telemetry.compute_cost("gemini-3.1-pro-preview", None, 5, "measured")["cost_eur"] is None
     assert ai_telemetry.compute_cost("gemini-3.1-pro-preview", 10, 10, "none")["cost_status"] == "unknown"
     c = ai_telemetry.compute_cost("gemini-3.1-pro-preview", 1000, 1000, "measured")

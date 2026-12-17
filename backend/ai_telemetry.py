@@ -17,7 +17,7 @@ import demo_core
 
 logger = logging.getLogger(__name__)
 
-TARIFF_VERSION = "tarifa-2026-01-v1"
+TARIFF_VERSION = "tarifa-2026-12-v2"
 USD_TO_EUR = 0.92
 # USD por 1.000 tokens. SÓ modelos com tarifa conhecida; modelo ausente ⇒ custo desconhecido (sem "default").
 TARIFF_USD_PER_1K: Dict[str, Dict[str, float]] = {
@@ -25,6 +25,14 @@ TARIFF_USD_PER_1K: Dict[str, Dict[str, float]] = {
     "gemini-2.5-pro": {"input": 0.001250, "output": 0.005000},
     "gemini-2.5-flash": {"input": 0.000075, "output": 0.000300},
     "gpt-4o-mini": {"input": 0.000150, "output": 0.000600},
+    # Tarifa padrão (não «batch», «flex» nem «priority»; entrada ≤272 000 tokens) por 1M tokens: 5.2 = 1,75 $ / 14 $; 5.4 = 2,50 $ / 15 $.
+    "gpt-5.2": {"input": 0.001750, "output": 0.014000},
+    "gpt-5.4": {"input": 0.002500, "output": 0.015000},
+}
+# Proveniência das tarifas acrescentadas em 2026-12 (lidas nas páginas oficiais da OpenAI através de pesquisa; confirmar antes de ligar em produção).
+TARIFF_SOURCES = {
+    "gpt-5.2": "https://developers.openai.com/api/docs/models/gpt-5.2 · https://developers.openai.com/api/docs/pricing",
+    "gpt-5.4": "https://developers.openai.com/api/docs/models/gpt-5.4 · https://developers.openai.com/api/docs/pricing",
 }
 
 ESTIMATE_PROFILE_VERSION = "perfil-tokens-2026-01-v1"

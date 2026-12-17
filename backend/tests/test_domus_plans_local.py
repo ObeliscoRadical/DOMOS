@@ -1528,7 +1528,7 @@ def test_painting_company_gets_neutral_catalog_texts_and_real_company_data(clien
     # texto da proposta por atividade
     for c, electric in ((pint, False), (elet, True)):
         b = client.post("/api/budgets", json={"title": "Obra", "client_name": "Cliente Fictício", "payment_methods": ["Numerário"], "payment_split": "100%",
-                        "items": [{"category": "x", "name": "y", "unit": "m²", "kind": "mao_de_obra", "quantity": 3, "unit_cost": 10, "margin": 0.5}]}, headers=c["headers"])
+                        "items": [{"category": "Cabos & Condutores" if electric else "x", "name": "Cabo H07V-U" if electric else "y", "unit": "m²", "kind": "mao_de_obra", "quantity": 3, "unit_cost": 10, "margin": 0.5}]}, headers=c["headers"])
         assert b.status_code == 200, b.text
         assert b.json()["items"][0]["kind"] == "mao_de_obra" and b.json()["items"][0]["unit"] == "m²"
         props = client.post(f"/api/budgets/{b.json()['id']}/generate-proposals", headers=c["headers"]).json()

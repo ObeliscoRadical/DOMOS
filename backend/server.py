@@ -627,20 +627,41 @@ async def delete_budget(budget_id: str, user=Depends(get_current_user)):
 # --- Proposal Endpoints ---
 
 _ELECTRIC_ACTIVITIES = {"eletricidade", "ited"}
+_ELECTRIC_ITEM_HINTS = ("elétric", "eletric", "cabo", "quadro", "tomada", "interruptor", "disjuntor", "diferencial", "ilumin", "luminár",
+                        "luminar", "candeeiro", "downlight", "projetor led", "fita led", "telecom", "fibra", "ited", "videoporteiro",
+                        "ponto de luz", "tubo corrugado", "calha técnica", "carregador ve", "fotovoltaic")
+_NEUTRAL_PROPOSAL_TEXT = "Proposta de serviços. Valores em euros, IVA não incluído."
+_ELECTRIC_PROPOSAL_TEXT = "Proposta de serviços elétricos e de telecomunicações. Garantia de 2 anos sobre mão de obra e materiais fornecidos. Valores em euros, IVA não incluído."
 
 
 async def _company_activities(user) -> list:
+    """Atividades REAIS da empresa; sem atividades configuradas devolve [] (nunca se presume eletricidade)."""
     company_id = user.get("company_id")
     company = await raw_db.companies.find_one({"id": company_id}, {"_id": 0}) if company_id else None
-    return (company or {}).get("activities") or ["eletricidade"]
+    return (company or {}).get("activities") or []
 
 
-async def _proposal_description_for(user) -> str:
-    """Texto da proposta conforme a atividade real da empresa (elétrico mantém o texto histórico)."""
+def _budget_is_electrical(budget: dict) -> bool:
+    """O orçamento tem pelo menos uma linha de natureza elétrica/telecomunicações (categoria ou nome)."""
+    for it in (budget or {}).get("items") or []:
+        text = f"{it.get('category', '')} {it.get('name', '')}".lower()
+        if any(h in text for h in _ELECTRIC_ITEM_HINTS):
+            return True
+    return False
+
+
+async def _proposal_description_for(user, budget: dict = None) -> str:
+    """
+    Descrição da proposta. Uma descrição explícita no orçamento prevalece. O texto elétrico (com a garantia histórica) só se usa
+    quando a EMPRESA tem atividade elétrica E o orçamento tem linhas elétricas; caso contrário, texto neutro e sem garantia inventada.
+    """
+    explicit = ((budget or {}).get("proposal_description") or (budget or {}).get("description") or "").strip()
+    if explicit:
+        return explicit
     acts = {a.lower().strip() for a in await _company_activities(user) if a}
-    if acts & _ELECTRIC_ACTIVITIES:
-        return "Proposta de serviços elétricos e de telecomunicações. Garantia de 2 anos sobre mão de obra e materiais fornecidos. Valores em euros, IVA não incluído."
-    return "Proposta de serviços. Garantia de 2 anos sobre mão de obra e materiais fornecidos. Valores em euros, IVA não incluído."
+    if (acts & _ELECTRIC_ACTIVITIES) and _budget_is_electrical(budget or {}):
+        return _ELECTRIC_PROPOSAL_TEXT
+    return _NEUTRAL_PROPOSAL_TEXT
 
 
 @api_router.post("/budgets/{budget_id}/generate-proposals")
@@ -658,7 +679,7 @@ async def generate_proposals(budget_id: str, user=Depends(get_current_user)):
         {"tier": "profissional", "label": "Profissional", "multiplier": 1.15},
         {"tier": "premium", "label": "Premium", "multiplier": 1.30},
     ]
-    client_description = await _proposal_description_for(user)
+    client_description = await _proposal_description_for(user, budget)
 
     proposals = []
     for t in tiers:
@@ -2780,7 +2801,7 @@ DEFAULT_PROPOSAL_SETTINGS = {
     "payment_methods": ["Transferencia Bancaria", "MB Way", "Multibanco", "Cartao de Credito/Debito"],
     "payment_split": "50% no inicio dos trabalhos, 50% na conclusao",
     "validity_days": 30,
-    "warranty_text": "Garantia de 2 anos sobre mao de obra e materiais fornecidos",
+    "warranty_text": "Garantia de 2 anos sobre mão de obra e materiais fornecidos",
     "conditions": [
         "Valores em EUR, IVA NAO incluido (a acrescer a taxa legal em vigor)",
         "Deslocacao incluida na zona da Grande Lisboa",
@@ -2805,9 +2826,10 @@ async def get_proposal_settings(user=Depends(get_current_user)):
         if not (company or {}).get("is_default"):
             # condição regional da empresa-base: não se impõe a outras empresas
             settings["conditions"] = [c for c in settings["conditions"] if c != _REGIONAL_CONDITION]
+            settings["warranty_text"] = ""        # garantia só se a própria empresa a definir (nunca por omissão)
     c = company or {}
     info = {k: (c.get(k) or "") for k in ("name", "subtitle", "phone", "email", "website", "address", "nif")}
-    if not info["subtitle"] and ({a.lower().strip() for a in (c.get("activities") or ["eletricidade"]) if a} & _ELECTRIC_ACTIVITIES):
+    if not info["subtitle"] and ({a.lower().strip() for a in (c.get("activities") or (["eletricidade"] if c.get("is_default") else [])) if a} & _ELECTRIC_ACTIVITIES):
         info["subtitle"] = "Instalações & Serviços"   # texto histórico da experiência elétrica
     return {**settings, "company_info": info,
             "phone": info["phone"], "website": info["website"], "instagram": c.get("instagram") or ""}
@@ -2822,6 +2844,9 @@ async def update_proposal_settings(input: ProposalSettingsUpdate, user=Depends(g
         await db.proposal_settings.update_one({"_id": existing["_id"]}, {"$set": update_data})
     else:
         doc = {**DEFAULT_PROPOSAL_SETTINGS, **update_data}
+        _co = await raw_db.companies.find_one({"id": user.get("company_id")}, {"_id": 0, "is_default": 1})
+        if not (_co or {}).get("is_default") and "warranty_text" not in update_data:
+            doc["warranty_text"] = ""            # a garantia por omissão é só da empresa-base
         await db.proposal_settings.insert_one(doc)
     settings = await db.proposal_settings.find_one({}, {"_id": 0})
     return settings

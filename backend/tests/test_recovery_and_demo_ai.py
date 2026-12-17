@@ -189,7 +189,9 @@ def test_opt_in_allows_priced_feature_with_hard_call_limit_and_no_other_integrat
     assert r3.status_code == 429 and LLMSpy.calls == 2                      # teto rígido: o fornecedor não é chamado
     reg = _db(lambda x: x.demo_tenants.find_one({"_id": d["demo_id"]}))
     assert reg["ai_calls"] == 2 and 0 < reg["ai_cost_est_eur"] <= 0.5
-    # a funcionalidade sem tarifa (custo não delimitável) fica recusada mesmo com opt-in
+    # uma funcionalidade cujo modelo deixasse de ter tarifa (custo não delimitável) ficaria recusada mesmo com opt-in
+    import ai_telemetry
+    clean_env.delitem(ai_telemetry.TARIFF_USD_PER_1K, "gpt-5.2")
     LLMSpy.calls = 0
     assert _chat(client, _demo(client, owner, True).json())("preco").status_code == 503 and LLMSpy.calls == 0
     # telemetria: demos separadas, custo estimado rotulado, bloqueios contados
