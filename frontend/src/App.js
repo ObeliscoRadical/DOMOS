@@ -1,4 +1,5 @@
 import React from "react";
+import { checkoutReturnTarget, rememberCheckoutReturn } from "./lib/checkoutReturn";
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
 import { BrandingProvider } from "./contexts/BrandingContext";
@@ -204,6 +205,21 @@ function CatchAllRoute() {
   return <Navigate to="/" replace />;
 }
 
+// «/» é também o destino do regresso do Stripe (/?checkout=success|cancel): redireciona no cliente para /planos,
+// sem pedir nada ao servidor estático. Sem sessão, guarda o destino e passa pelo login. Sem o parâmetro, é a raiz normal.
+function RootRoute() {
+  const { user, loading } = useAuth();
+  const { search } = useLocation();
+  const target = checkoutReturnTarget(search);
+  if (!target) return <ProtectedRoute module="dashboard"><DashboardPage /></ProtectedRoute>;
+  if (loading) return <LoadingScreen />;
+  if (!user) {
+    rememberCheckoutReturn(target);
+    return <Navigate to="/login" replace />;
+  }
+  return <Navigate to={target} replace />;
+}
+
 function RouteBoundary({ children }) {
   const { pathname } = useLocation();
   return <ErrorBoundary resetKey={pathname}>{children}</ErrorBoundary>;
@@ -225,7 +241,7 @@ function App() {
                 <Route path="/privacidade" element={<PrivacidadePage />} />
                 <Route path="/public/sign/:token" element={<PublicSignPage />} />
                 <Route path="/superadmin" element={<SuperAdminProtectedRoute><SuperAdminPage /></SuperAdminProtectedRoute>} />
-                <Route path="/" element={<ProtectedRoute module="dashboard"><DashboardPage /></ProtectedRoute>} />
+                <Route path="/" element={<RootRoute />} />
                 <Route path="/orcamentos" element={<ProtectedRoute module="orcamentos"><OrcamentosPage /></ProtectedRoute>} />
                 <Route path="/propostas" element={<ProtectedRoute module="propostas"><PropostasPage /></ProtectedRoute>} />
                 <Route path="/negociacao" element={<ProtectedRoute module="propostas"><NegociacaoPage /></ProtectedRoute>} />

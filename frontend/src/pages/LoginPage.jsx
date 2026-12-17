@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { useBranding } from '../contexts/BrandingContext';
 import { useNavigate } from 'react-router-dom';
+import { takeCheckoutReturn } from '../lib/checkoutReturn';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
@@ -60,10 +61,13 @@ export default function LoginPage() {
     try {
       const user = await login(loginForm.email, loginForm.password);
       const isSuper = user?.is_superadmin === true || user?.role === 'superadmin';
+      const back = takeCheckoutReturn();   // regresso do Stripe com a sessão expirada: só um destino, nunca prova
       if (isSuper) {
         navigate('/superadmin', { replace: true });
       } else if (user?.__kind === 'tech') {
         navigate('/tech', { replace: true });
+      } else if (back) {
+        navigate(back, { replace: true });
       } else {
         const hasPlan = user?.company_has_plan === true;
         if (!hasPlan) {

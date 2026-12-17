@@ -779,7 +779,8 @@ def test_e2e_checkout_to_unlock_start_pro_complete_expiry_and_redelivery(client,
         item = kw["line_items"][0]
         assert item["quantity"] == 1 and item["price_data"]["currency"] == "eur"
         assert "recurring" not in item["price_data"]
-        assert kw["success_url"].startswith("https://previa.example.test/planos?checkout=success")
+        assert kw["success_url"] == "https://previa.example.test/?checkout=success"
+        assert kw["cancel_url"] == "https://previa.example.test/?checkout=cancel"      # raiz: existe em host estático sem fallback
         sid = r.json()["session_id"]
         sessions[sid] = kw
         return sid, item["price_data"]["unit_amount"] * item["quantity"]

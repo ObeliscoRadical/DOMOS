@@ -29,3 +29,15 @@ Só lê (`find` com projeção); imprime contagens por resultado (sem subscriç�
 6. Rollback: `CHECKOUT_ENABLED` removida = novas compras fechadas imediatamente (o que já foi iniciado continua a ser confirmado/reconciliado); depois, se preciso, redeploy da versão anterior. Os dados novos (`stripe_payments`, `checkout_locks`, `checkout_attempts`, `checkout_audit`, `entitlement_claims`) são aditivos.
 
 > Os testes do sandbox (SDK ou CLI) provam o código, não a configuração real de produção.
+
+## Regresso do Stripe e rewrite do site estático (Render)
+**Problema:** o site existente (`https://domos-app.onrender.com/`) responde 200 em `/` mas **404** em `/planos` (e em qualquer rota interna) quando o pedido chega diretamente ao servidor: é um site estático sem fallback para `index.html`.
+
+**Correção no código (sem depender do rewrite):** `success_url`/`cancel_url` passam a ser `FRONTEND_URL/?checkout=success|cancel` (a raiz existe sempre). O router (`RootRoute` em `frontend/src/App.js`, `lib/checkoutReturn.js`) redireciona **no cliente** para `/planos?checkout=…`; a navegação interna para `/planos` mantém-se. Sem sessão (expirada), guarda só o destino (`sessionStorage`, 2 h, só os dois valores válidos), vai para `/login` e, após o login, regressa a `/planos?checkout=…`; um login normal não herda destino. Valores como `?checkout=hack` são ignorados. **A query nunca é prova de pagamento:** a página só consulta o servidor (webhook assinado, `/billing/subscription`, `verify-checkout`); `cancel` apenas pede ao servidor para fechar a compra em aberto.
+Alternativa menor considerada: manter `/planos` e exigir só o rewrite. Rejeitada porque faria o pagamento depender de uma configuração manual fora do código; a raiz funciona nos dois casos.
+
+**Regressão:** `preview/e2e/checkout-return-static.js` serve o build com um servidor SEM fallback (só ficheiros existentes; `/planos`, `/login`, `/orcamentos` → 404) e cobre success, cancel, sucesso sem pagamento (nada é ativado), pagamento + webhook, sessão expirada → login → destino, login normal, valor inválido e a navegação interna para `/planos`. `backend/tests/test_domus_plans_local.py` confirma as URLs enviadas ao Stripe.
+
+**As outras URLs têm a mesma necessidade?** Sim, para **abrir/recarregar diretamente**: `/login` (e o cadastro, que é um separador de `/login`), `/planos`, `/orcamentos`, … dão 404 ao recarregar (F5), ao usar marcadores ou ao abrir ligações externas. Entrar no site pela raiz e navegar funciona sem rewrite. Os links enviados a clientes — `/public/sign/<token>` (assinatura de propostas), `/pedido-servico`, `/privacidade` — **precisam do rewrite** para abrir.
+
+**Ajuste no Render a aplicar no lançamento** (Static Site → Redirects/Rewrites no painel, ou `routes` no blueprint): regra **Rewrite**, Source `/*`, Destination `/index.html` (como já está na prévia em `render.yaml`). O rewrite não deve ser aplicado a `/api` — a API é outro serviço (`REACT_APP_BACKEND_URL`). Depois de aplicar: abrir `/planos`, `/login` e `/public/sign/x` diretamente e confirmar 200 com a SPA. Nada disto foi aplicado nesta etapa.

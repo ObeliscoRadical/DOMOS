@@ -238,8 +238,8 @@ def create_billing_router(db, get_current_user):
                 "product_data": {"name": label}}}],
             "metadata": {"company_id": company["id"], "plan": plan_id, "attempt_id": attempt_id},
             "payment_intent_data": {"metadata": {"company_id": company["id"], "plan": plan_id, "attempt_id": attempt_id}},
-            "success_url": f"{base}/planos?checkout=success",
-            "cancel_url": f"{base}/planos?checkout=cancel",
+            "success_url": f"{base}/?checkout=success",
+            "cancel_url": f"{base}/?checkout=cancel",
         }
         idem_key = f"domus-checkout-{attempt_id}"
         try:
