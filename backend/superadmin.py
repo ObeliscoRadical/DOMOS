@@ -312,7 +312,7 @@ def create_superadmin_router(db, get_current_user, raw_db):
         from ai_usage import MODEL_PRICING, USD_TO_EUR
 
         # Buscar todas as empresas
-        companies_cursor = raw_db.companies.find({}, {"_id": 0})
+        companies_cursor = raw_db.companies.find({"is_demo": {"$ne": True}}, {"_id": 0})   # demos nunca entram nestas contas
         companies = await companies_cursor.to_list(1000)
 
         # Buscar logs reais de IA
@@ -448,6 +448,81 @@ def create_superadmin_router(db, get_current_user, raw_db):
                 for k, v in modules_stats.items()
             ],
             "recent_logs": logs[:30],
+        }
+
+    @superadmin_router.get("/ops-overview")
+    async def ops_overview(days: int = 30, user=Depends(require_superadmin)):
+        """
+        Painel operacional (só Super Admin, decisão no servidor): contas, planos, demos, consumo diário de IA e
+        rankings por modelo e funcionalidade. Só metadados: nunca conteúdo de prompts nem dados pessoais.
+        Custos: apenas ``measured``/``estimated`` com tarifa versionada; desconhecido devolve null, nunca 0.
+        """
+        import ai_telemetry
+        import demo_core
+        from entitlements import resolve_effective_plan
+        days = max(1, min(int(days), 90))
+
+        # ── Contas reais (demos excluídas): cada empresa conta UMA vez, no plano efetivo (Pro/Complete não duplicam o Start)
+        real = await raw_db.companies.find({"is_demo": {"$ne": True}}, {"_id": 0, "id": 1, "status": 1, "subscription": 1}).to_list(5000)
+        plans = {"start": 0, "pro": 0, "complete": 0}
+        pending = expired = suspended = 0
+        for c in real:
+            if c.get("status") == "suspended":
+                suspended += 1
+            eff = resolve_effective_plan(c.get("subscription"))
+            if not eff["activated"]:
+                pending += 1
+            elif eff["expired"]:
+                expired += 1
+            else:
+                plans[eff["plan"]] += 1
+        active = len(real) - suspended
+
+        # ── Demos: separadas
+        now = demo_core.now_utc()
+        demos = await raw_db.demo_tenants.find({}, {"_id": 0, "expires_at": 1, "state": 1}).to_list(5000)
+        demo_live = demo_ended = 0
+        for d in demos:
+            exp = demo_core.parse_dt(d.get("expires_at"))
+            if d.get("state") == "active" and exp and now < exp:
+                demo_live += 1
+            else:
+                demo_ended += 1
+
+        # ── Consumo de IA (janela UTC)
+        since = (now - timedelta(days=days - 1)).strftime("%Y-%m-%d")
+        LIMIT = 50000
+        evs = await raw_db.ai_usage_events.find({"day": {"$gte": since}}, {"_id": 0, "company_id": 0}).to_list(LIMIT)
+        # (company_id excluído da projeção; a separação real/demo usa is_demo gravado no evento)
+        real_evs = [e for e in evs if not e.get("is_demo")]
+        demo_evs = [e for e in evs if e.get("is_demo")]
+        try:
+            await raw_db.admin_audit.insert_one({
+                "at": now.isoformat(), "action": "ops_overview_view", "actor_id": user.get("id"), "days": days})
+        except Exception:   # a auditoria nunca decide
+            logger.error("Auditoria do painel operacional não gravada")
+
+        return {
+            "window_days": days,
+            "window_start_utc": since,
+            "accounts": {
+                "total": len(real), "active": active, "suspended": suspended,
+                "by_plan": plans, "pending_plan": pending, "expired_period": expired,
+                "note": "Cada empresa conta uma só vez no plano efetivo; Pro/Complete incluem o Start e não duplicam.",
+            },
+            "demos": {"active": demo_live, "ended": demo_ended, "total": len(demos), "excluded_from_accounts": True},
+            "ai": {
+                "real": ai_telemetry.aggregate(real_evs),
+                "demo": ai_telemetry.aggregate(demo_evs),
+                "truncated": len(evs) >= LIMIT,
+                "tariff_version": ai_telemetry.TARIFF_VERSION,
+                "estimate_profile_version": ai_telemetry.ESTIMATE_PROFILE_VERSION,
+                "currency": "EUR",
+                "priced_models": sorted(ai_telemetry.TARIFF_USD_PER_1K.keys()),
+                "cost_rules": "measured = tokens do fornecedor × tarifa; estimated = perfil de tokens versionado × tarifa; unknown = sem tarifa/tokens (null, nunca zero).",
+                "privacy": "Sem conteúdo de prompts, respostas, ficheiros nem dados pessoais; só metadados.",
+                "counted_at": "autorização no servidor (antes da chamada ao fornecedor)",
+            },
         }
 
     return superadmin_router

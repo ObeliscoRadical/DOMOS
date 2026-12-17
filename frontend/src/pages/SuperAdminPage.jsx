@@ -37,6 +37,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import OpsOverviewPanel from '../components/superadmin/OpsOverviewPanel';
 import DemosPanel from '../components/superadmin/DemosPanel';
 
 const formatEuro = (v) => new Intl.NumberFormat('pt-PT', { style: 'currency', currency: 'EUR' }).format(v || 0);
@@ -308,10 +309,17 @@ export default function SuperAdminPage() {
           <TabsTrigger value="users" className="rounded-full px-6 py-2 text-xs font-semibold">
             <Users2 size={14} className="mr-2" /> Todos os Utilizadores ({usersList.length || '...'})
           </TabsTrigger>
+          <TabsTrigger value="ops" data-testid="tab-ops" className="rounded-full px-6 py-2 text-xs font-semibold">
+            Operação e IA
+          </TabsTrigger>
           <TabsTrigger value="demos" data-testid="tab-demos" className="rounded-full px-6 py-2 text-xs font-semibold">
             <Zap size={14} className="mr-2 text-amber-400" /> Demonstrações
           </TabsTrigger>
         </TabsList>
+
+        <TabsContent value="ops" className="space-y-4">
+          <OpsOverviewPanel />
+        </TabsContent>
 
         <TabsContent value="demos" className="space-y-4">
           <DemosPanel />

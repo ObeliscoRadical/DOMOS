@@ -13,6 +13,7 @@ from typing import Any, Dict, Optional
 from fastapi import HTTPException
 
 import demo_core
+import ai_telemetry
 from entitlements import AI_MODULES, PLANS_METADATA, resolve_effective_plan, is_ai_module_allowed
 
 _raw_db = None  # definido por init_ai_gate() no arranque
@@ -51,10 +52,13 @@ async def require_ai_module(user: Dict[str, Any], module_key: str, raw_db=None) 
     if module_key not in AI_MODULES:
         raise HTTPException(status_code=403, detail="Módulo de IA desconhecido")
     company_id = (user or {}).get("company_id")
-    if (user or {}).get("is_demo") and not demo_core.demo_ai_enabled():
+    is_demo = bool((user or {}).get("is_demo"))
+    if is_demo and not demo_core.demo_ai_enabled():
+        await ai_telemetry.record_call(raw, company_id, module_key, "blocked_demo", None, True)
         raise HTTPException(status_code=503, detail="A IA real não está ativa na demonstração (credenciais de IA não validadas para demonstrações).")
     if not await has_ai_module(raw, company_id, module_key):
         eff = await get_company_effective_plan(raw, company_id)
+        await ai_telemetry.record_call(raw, company_id, module_key, "denied_plan", eff.get("plan"), is_demo)
         needed = PLANS_METADATA[AI_MODULES[module_key]["min_plan"]]["name"]
         if eff.get("expired"):
             msg = (f"O período do seu plano terminou; o acesso voltou ao Domus Start (os seus dados mantêm-se). "
@@ -63,3 +67,5 @@ async def require_ai_module(user: Dict[str, Any], module_key: str, raw_db=None) 
             msg = (f"«{AI_MODULES[module_key]['name']}» não está incluído no seu plano atual "
                    f"({PLANS_METADATA[eff['plan']]['name']}). Requer {needed}.")
         raise HTTPException(status_code=403, detail=msg, headers={"X-Domus-Locked-Module": module_key})
+    eff = await get_company_effective_plan(raw, company_id)
+    await ai_telemetry.record_call(raw, company_id, module_key, "allowed", eff.get("plan"), is_demo)
