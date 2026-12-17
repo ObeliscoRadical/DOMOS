@@ -57,6 +57,10 @@ os.environ.update({
     "DEMO_AI_MAX_CALLS_PER_DEMO": "30", "DEMO_AI_MAX_COST_EUR_PER_DEMO": "1.00", "DEMO_AI_GLOBAL_DAILY_CALLS": "200",
 })
 os.environ.update(_SB)              # sandbox: só as duas variáveis do Stripe de TESTE, validadas acima
+# Cupões de 100 % SÓ para QA local (backend/sandbox_coupons.py): opt-in PREVIEW_COUPONS=1. Sem ele a porta fica FECHADA (a base «domus_preview_local»,
+# o Mongo local, o Stripe em modo de teste e o FRONTEND_URL local são exigidos pelo próprio módulo; em produção nada disto existe).
+COUPONS_ON = os.environ.get("PREVIEW_COUPONS") == "1"
+os.environ["SANDBOX_COUPONS_ENABLED"] = "true" if COUPONS_ON else "false"
 _CLI_ADAPTER = None
 if STRIPE_MODE == "cli":            # QA local via Stripe CLI (sessão OAuth já existente): nada de chaves aqui
     sys.path.insert(0, str(HERE))
@@ -181,6 +185,15 @@ def _fake_create(**kw):
     return sess
 
 
+FAKE_COUPONS = {}
+
+
+def _fake_coupon_create(**kw):
+    cid = "cpn_preview_" + uuid.uuid4().hex[:8]
+    FAKE_COUPONS[cid] = {k: v for k, v in kw.items() if k not in ("api_key", "idempotency_key")}
+    return {"id": cid, "object": "coupon", "percent_off": kw.get("percent_off"), "livemode": False, "valid": True}
+
+
 def _fake_list(**kw):
     if FAKE_FAIL["list"]:
         raise stripe.APIConnectionError("sem ligação (simulado)")
@@ -208,6 +221,7 @@ def _fake_expire(sid, **kw):
 if STRIPE_MODE == "cli":
     _CLI_ADAPTER.install()
 elif not SANDBOX:   # em sandbox o SDK real fala com o Stripe de TESTE
+    stripe.Coupon.create = staticmethod(_fake_coupon_create)
     stripe.checkout.Session.create = staticmethod(_fake_create)
     stripe.checkout.Session.retrieve = staticmethod(_fake_retrieve)
     stripe.checkout.Session.expire = staticmethod(_fake_expire)
@@ -242,7 +256,8 @@ async def fake_checkout(sid: str):
     if FAKE_STATUS.get(sid) != "open":
         return HTMLResponse(f"<body data-testid='fake-closed'>Esta sessão de pagamento já não está aberta ({FAKE_STATUS.get(sid)}).</body>", status_code=410)
     it = kw["line_items"][0]["price_data"]
-    amount = f"{it['unit_amount'] / 100:.2f}".replace(".", ",")
+    free = bool(kw.get("discounts"))          # cupão de 100 % (só QA local): total a pagar zero
+    amount = f"{(0 if free else it['unit_amount']) / 100:.2f}".replace(".", ",")
     return f"""<!DOCTYPE html><html lang="pt"><meta charset="utf-8"><title>Checkout de TESTE</title>
 <body style="font-family:system-ui;max-width:460px;margin:60px auto;padding:24px;border:2px dashed #c90">
 <h2>Checkout simulado (TESTE)</h2><p>Nenhuma cobrança real. Dados fictícios.</p>
@@ -265,9 +280,12 @@ async def fake_pay(sid: str, force: int = 0):
         return JSONResponse({"detail": f"sessão {FAKE_STATUS.get(sid)}"}, status_code=410)
     FAKE_STATUS[sid] = "complete"
     amount = kw["line_items"][0]["price_data"]["unit_amount"]
+    obj = {"id": sid, "object": "checkout.session", "payment_status": "paid", "livemode": False,
+           "amount_total": amount, "currency": "eur", "metadata": kw["metadata"]}
+    if kw.get("discounts"):   # simula o que o Stripe devolve com um cupão de 100 %: total zero, desconto igual ao preço
+        obj.update(payment_status="no_payment_required", amount_total=0, amount_subtotal=amount, total_details={"amount_discount": amount})
     ev = {"id": "evt_" + sid, "object": "event", "type": "checkout.session.completed", "livemode": False,
-          "data": {"object": {"id": sid, "object": "checkout.session", "payment_status": "paid", "livemode": False,
-                              "amount_total": amount, "currency": "eur", "metadata": kw["metadata"]}}}
+          "data": {"object": obj}}
     payload = json.dumps(ev).encode()
     t = int(time.time())
     sig = hmac.new(WHSEC.encode(), f"{t}.".encode() + payload, hashlib.sha256).hexdigest()
@@ -422,6 +440,22 @@ class StripCSP:
                 m["headers"] = hs
             await send(m)
         await self.a(scope, receive, snd)
+
+@app.on_event("startup")
+async def _sandbox_coupon_codes():
+    """SÓ com PREVIEW_COUPONS=1 e a porta sandbox ativa: gera UM código por plano (hash na BD) e mostra-os UMA vez neste terminal."""
+    if not COUPONS_ON:
+        return
+    import sandbox_coupons
+    if not sandbox_coupons.active():
+        print("\n  CUPÕES RECUSADOS: o ambiente não cumpre todas as condições de sandbox (ver backend/sandbox_coupons.py).\n")
+        return
+    codes = await sandbox_coupons.generate(server.raw_db)
+    print("\n  ┌─ CÓDIGOS DE TESTE (100 %, uso único, só válidos neste arranque; um por plano) ─────────────")
+    for plan, label in (("start", "Start   "), ("pro", "Pro     "), ("complete", "Complete")):
+        print(f"  │  {label}  {codes[plan]}")
+    print("  └─ Planos → colar o código na caixa «Ambiente de testes» → Comprar. Fora do sandbox estes códigos são recusados.\n")
+
 
 if __name__ == "__main__":
     import uvicorn

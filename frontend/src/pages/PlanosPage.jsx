@@ -62,6 +62,8 @@ export default function PlanosPage() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(null);
   const [payOn, setPayOn] = useState(false);          // há compra NOVA (CHECKOUT_ENABLED no servidor)
+  const [sbxCoupons, setSbxCoupons] = useState(false);   // SÓ sandbox local de testes (o servidor só o anuncia aí)
+  const [couponCode, setCouponCode] = useState('');
   const [reconOn, setReconOn] = useState(false);        // verificar/cancelar compras já iniciadas (independente da flag)
   const [pending, setPending] = useState([]);   // compras em aberto (retomar / cancelar / a confirmar)
 
@@ -71,6 +73,7 @@ export default function PlanosPage() {
       setPlans(plansRes.data?.plans || []);
       setPayOn(Boolean(plansRes.data?.online_payments_enabled));
       setReconOn(Boolean(plansRes.data?.payments_reconciliation_enabled));
+      setSbxCoupons(Boolean(plansRes.data?.sandbox_coupons));
       setSubData(subRes.data);
       setPending(subRes.data?.pending_checkouts || []);
       if (!isDemo) trackEvent('plan_viewed', subRes.data?.subscription?.plan, null);
@@ -130,7 +133,8 @@ export default function PlanosPage() {
     setBusy(planId);
     try {
       if (payOn) {
-        const { data: co } = await api.post('/billing/create-checkout-session', { plan_id: planId });
+        const code = sbxCoupons ? couponCode.trim() : '';
+        const { data: co } = await api.post('/billing/create-checkout-session', code ? { plan_id: planId, coupon_code: code } : { plan_id: planId });
         if (co?.url) { window.location.assign(co.url); return; }
       }
       const { data } = await api.post('/billing/request-activation', { plan_id: planId });
@@ -317,6 +321,14 @@ export default function PlanosPage() {
 
   return (
     <div data-testid="planos-page" className="min-h-screen bg-zinc-950 p-4 sm:p-8 text-zinc-100 max-w-7xl mx-auto space-y-10">
+      {sbxCoupons && !isDemo && (
+        <div data-testid="sandbox-coupon-box" className="rounded-2xl border border-sky-400/40 bg-sky-400/10 p-4 text-sm text-sky-100">
+          <p className="font-bold">Ambiente de testes (sandbox) — sem dinheiro real</p>
+          <p className="mt-1 text-xs text-sky-200">Cole o código de teste do plano que vai comprar (um código por plano, de uso único) e carregue em «Comprar». Deixe vazio para pagar com o cartão de teste do Stripe.</p>
+          <input data-testid="sandbox-coupon-input" value={couponCode} onChange={(e) => setCouponCode(e.target.value)} placeholder="SBX-START-…"
+                 autoComplete="off" spellCheck={false} className="mt-2 w-full max-w-md rounded-lg border border-sky-400/40 bg-zinc-950 px-3 py-2 font-mono text-sm text-zinc-100" />
+        </div>
+      )}
       {isDemo && (
         <div data-testid="demo-plans-notice" role="alert" className="rounded-3xl border border-yellow-400/50 bg-yellow-400/10 p-5 text-center space-y-3">
           <p data-testid="demo-plans-notice-text" className="text-sm font-semibold text-yellow-100">{DEMO_PLANS_NOTICE}</p>

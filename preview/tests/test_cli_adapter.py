@@ -164,3 +164,13 @@ def test_cli_mode_rejects_event_of_live_mode_at_webhook():
     """O modo cli configura STRIPE_MODE=test: um evento livemode=true nunca é aceite (ver testes do backend)."""
     src = (PREVIEW / "serve.py").read_text()
     assert '"STRIPE_MODE": "test"' in src and '"CHECKOUT_ENABLED": "true"' in src
+
+
+def test_coupon_create_goes_through_the_cli_without_credentials(ad, tmp_path):
+    import json
+    c = ad.coupon_create(percent_off=100, duration="once", max_redemptions=1, name="DOMOS sandbox start", idempotency_key="k1", api_key="sk_test_NUNCA")
+    assert c["id"].startswith("cpn_fake") and c["percent_off"] == "100" and c["duration"] == "once"
+    log = [json.loads(x) for x in open(os.environ["FAKE_STRIPE_LOG"])]
+    last = [e for e in log if e["argv"][:2] == ["coupons", "create"]][-1]
+    assert "--live" not in last["argv"] and "--api-key" not in last["argv"] and "sk_test_NUNCA" not in " ".join(last["argv"]) and not last["has_stripe_env"]
+    assert "--idempotency" in last["argv"]

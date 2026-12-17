@@ -54,4 +54,9 @@ if args[:2] == ["checkout", "sessions"]:
         if after: items = items[[s["id"] for s in items].index(after)+1:]
         page = items[:lim]
         out({"object": "list", "data": [dict(s, livemode=live) for s in page], "has_more": len(items) > lim})
+if args[:2] == ["coupons", "create"]:
+    body = kv(args); state["n"] += 1
+    c = {"id": f"cpn_fake{state['n']:04d}", "object": "coupon", "livemode": MODE == "livemode_true", "valid": True,
+         **{p.split("=", 1)[0]: p.split("=", 1)[1] for p in body if "[" not in p}}
+    state.setdefault("coupons", {})[c["id"]] = c; save(); out(c)
 error("invalid_request_error", "unknown", "comando desconhecido")

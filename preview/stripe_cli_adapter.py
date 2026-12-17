@@ -127,7 +127,14 @@ class CliAdapter:
         kw.pop("api_key", None)
         return _obj(self._call(["checkout", "sessions", "list"] + _d(flatten(kw))))
 
+    def coupon_create(self, **kw):
+        """Cupão de 100 % do sandbox (usado só com SANDBOX_COUPONS_ENABLED; ver backend/sandbox_coupons.py): `stripe coupons create`."""
+        idem = kw.pop("idempotency_key", "") or ""
+        kw.pop("api_key", None)
+        return _obj(self._call(["coupons", "create"] + _d(flatten(kw)), idem))
+
     def install(self):
+        stripe.Coupon.create = staticmethod(self.coupon_create)
         stripe.checkout.Session.create = staticmethod(self.create)
         stripe.checkout.Session.retrieve = staticmethod(self.retrieve)
         stripe.checkout.Session.expire = staticmethod(self.expire)

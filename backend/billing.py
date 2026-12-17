@@ -35,6 +35,7 @@ from entitlements import (
 )
 
 import checkout_guard as guard
+import sandbox_coupons
 
 logger = logging.getLogger(__name__)
 
@@ -82,6 +83,7 @@ class TrackEventInput(BaseModel):
 
 class CheckoutInput(BaseModel):
     plan_id: str
+    coupon_code: Optional[str] = None      # SÓ sandbox local (sandbox_coupons.active()); em qualquer outro ambiente é recusado
 
 
 class ActivationRequestInput(BaseModel):
@@ -139,6 +141,7 @@ def create_billing_router(db, get_current_user):
             "currency": "EUR",
             "renewal": "manual",
             "online_payments_enabled": new_checkouts_enabled(),      # há botão de compra nova
+            "sandbox_coupons": sandbox_coupons.active(),              # SÓ sandbox local isolado; falso em qualquer outro ambiente
             "payments_reconciliation_enabled": payments_enabled(),    # verificar/cancelar compras já iniciadas
             "activation": "stripe" if new_checkouts_enabled() else "administrative",
         }
@@ -230,6 +233,9 @@ def create_billing_router(db, get_current_user):
             raise HTTPException(status_code=400, detail="O Domus Start já está ativo (pagamento único).")
         if plan_id != PLAN_START and not eff["activated"]:
             raise HTTPException(status_code=400, detail="Ative primeiro o Domus Start (pagamento único).")
+        coupon_code = (input.coupon_code or "").strip()
+        if coupon_code and not sandbox_coupons.active():     # fora do sandbox local isolado não existem códigos: nada é reservado nem enviado ao Stripe
+            raise HTTPException(status_code=400, detail={"code": "coupon_not_supported", "message": "Códigos promocionais não são aceites."})
         meta = PLANS_METADATA[plan_id]
         base = (os.environ.get("FRONTEND_URL") or "").split(",")[0].strip().rstrip("/")
         if not base.startswith("http"):
@@ -244,6 +250,22 @@ def create_billing_router(db, get_current_user):
             return {"url": lock["url"], "session_id": lock["session_id"], "resumed": True}
         # Identidade estável da tentativa: chave de idempotência + parâmetros exatos, GRAVADOS antes de chamar o Stripe.
         attempt_id = lock["attempt_id"]
+        coupon_doc, stripe_coupon_id = None, None
+        if coupon_code:      # sandbox: código do plano certo, disponível, reservado atomicamente (uso único)
+            coupon_doc = await sandbox_coupons.reserve(db.raw, coupon_code, plan_id, company["id"])
+            if not coupon_doc:
+                await guard.release(db.raw, company["id"], plan_id, None, "rejected", attempt_id)
+                raise HTTPException(status_code=400, detail={"code": "coupon_invalid", "message": "Código inválido, já usado ou de outro plano."})
+            try:
+                cp = await asyncio.to_thread(lambda: stripe.Coupon.create(
+                    api_key=stripe_key(), idempotency_key=f"domos-sbx-coupon-{attempt_id}", percent_off=100, duration="once", max_redemptions=1,
+                    name=f"DOMOS sandbox {plan_id}", metadata={"sandbox": "true", "plan": plan_id}))
+                stripe_coupon_id = cp["id"]
+            except Exception as e:
+                logger.error("Cupão sandbox não criado (%s)", type(e).__name__)
+                await sandbox_coupons.give_back(db.raw, coupon_doc["_id"])
+                await guard.release(db.raw, company["id"], plan_id, None, "rejected", attempt_id)
+                raise HTTPException(status_code=502, detail="Não foi possível preparar o cupão de teste. Nada foi cobrado.")
         params = {
             "mode": "payment",
             "client_reference_id": company["id"],
@@ -256,6 +278,10 @@ def create_billing_router(db, get_current_user):
             "success_url": f"{base}/?checkout=success",
             "cancel_url": f"{base}/?checkout=cancel",
         }
+        if coupon_doc:       # total zero só por cupão sandbox; sem payment_intent_data (não há PaymentIntent com total 0)
+            params["discounts"] = [{"coupon": stripe_coupon_id}]
+            params["metadata"]["sandbox_coupon"] = "true"
+            params.pop("payment_intent_data", None)
         idem_key = f"domus-checkout-{attempt_id}"
         try:
             await db.raw.checkout_attempts.insert_one({
@@ -265,6 +291,8 @@ def create_billing_router(db, get_current_user):
         except Exception as e:  # nada foi enviado ao Stripe: pode libertar com segurança
             logger.error("Não foi possível gravar a tentativa de checkout (%s)", type(e).__name__)
             await db.raw.checkout_locks.delete_one({"_id": lock["_id"], "attempt_id": attempt_id})
+            if coupon_doc:
+                await sandbox_coupons.give_back(db.raw, coupon_doc["_id"])
             raise HTTPException(status_code=503, detail="Não foi possível iniciar o pagamento. Nada foi cobrado; tente novamente.")
         guard._INFLIGHT.add(attempt_id)
         try:
@@ -273,6 +301,8 @@ def create_billing_router(db, get_current_user):
             kind = guard.classify_error(e)
             logger.error("Stripe checkout falhou (%s, %s)", type(e).__name__, kind)
             if kind == "definitive":   # o Stripe recusou o pedido: nada foi criado
+                if coupon_doc:
+                    await sandbox_coupons.give_back(db.raw, coupon_doc["_id"])
                 await guard.release(db.raw, company["id"], plan_id, None, "rejected", attempt_id)
                 raise HTTPException(status_code=502, detail="O pagamento não pôde ser iniciado (pedido recusado). Nada foi cobrado.")
             # resultado indeterminado: a sessão pode existir. Reserva e tentativa ficam; nunca se abre outra sozinho.
@@ -281,6 +311,11 @@ def create_billing_router(db, get_current_user):
                                 "message": "Não foi possível confirmar se o pagamento chegou a ser criado. Não foi iniciada nenhuma nova cobrança; volte a verificar daqui a pouco."})
         finally:
             guard._INFLIGHT.discard(attempt_id)
+        if coupon_doc:       # liga o código à sessão criada (o webhook só aceita total zero para a sessão reservada)
+            try:
+                await sandbox_coupons.attach_session(db.raw, coupon_doc["_id"], session["id"], stripe_coupon_id)
+            except Exception as e:
+                logger.error("Cupão sandbox não ligado à sessão (%s)", type(e).__name__)
         try:
             await guard.save_session(db.raw, lock["_id"], attempt_id, session)
         except Exception as e:  # a sessão existe no Stripe mas o retorno não ficou gravado: reconciliar, não duplicar
@@ -386,7 +421,7 @@ def create_billing_router(db, get_current_user):
         return {"success": True, "plan": PLAN_START,
                 "message": "O acesso passou a Domus Start. Todos os seus dados foram preservados."}
 
-    async def _process_paid_session(session_id, company_id, plan_id, obj, record):
+    async def _process_paid_session(session_id, company_id, plan_id, obj, record, zero_total=False):
         # idempotência: o índice único em session_id impede dupla ativação em reenvios
         await db.raw.stripe_payments.create_index("session_id", unique=True)
         try:
@@ -402,7 +437,9 @@ def create_billing_router(db, get_current_user):
             logger.error("Webhook Stripe: pagamento %s requer revisão (%s) — nada foi ativado", session_id, reason)
             return {"received": True, "needs_review": True, "reason": reason}
 
-        if obj.get("amount_total") != expected_amount_cents(plan_id) or (obj.get("currency") or "").lower() != "eur":
+        # total zero SÓ para cupão sandbox já confirmado (sandbox_coupons.confirm_zero_total); em qualquer outro caso o valor tem de ser o do plano
+        expected_total = 0 if zero_total else expected_amount_cents(plan_id)
+        if obj.get("amount_total") != expected_total or (obj.get("currency") or "").lower() != "eur":
             return await review("amount_mismatch")
         attempt = await db.raw.checkout_attempts.find_one({"session_id": session_id}, {"_id": 0})
         if not attempt and attempt_id:   # o retorno da criação nunca foi gravado: o pagamento identifica a tentativa
@@ -479,7 +516,10 @@ def create_billing_router(db, get_current_user):
         if etype not in ("checkout.session.completed", "checkout.session.async_payment_succeeded"):
             return {"received": True, "ignored": etype}
         obj = event["data"]["object"]
-        if obj.get("payment_status") != "paid":
+        # cupão sandbox (100 %): só com a porta sandbox ativa; fora dela o total zero NUNCA é aceite (segue o caminho normal: não pago/valor errado)
+        coupon_route = bool((obj.get("metadata") or {}).get("sandbox_coupon") == "true" and sandbox_coupons.active()
+                            and obj.get("payment_status") in ("paid", "no_payment_required"))
+        if obj.get("payment_status") != "paid" and not coupon_route:
             return {"received": True, "ignored": "not_paid"}
         session_id = obj.get("id")
         md = obj.get("metadata") or {}
@@ -490,8 +530,15 @@ def create_billing_router(db, get_current_user):
         record = {"session_id": session_id, "company_id": company_id, "plan": plan_id,
                   "amount_total": obj.get("amount_total"), "currency": obj.get("currency"),
                   "at": datetime.now(timezone.utc).isoformat()}
+        if coupon_route:
+            if await db.raw.stripe_payments.find_one({"session_id": session_id}, {"_id": 1}):
+                return {"received": True, "duplicate": True}
+            if not await sandbox_coupons.confirm_zero_total(db.raw, obj, plan_id, company_id, expected_amount_cents(plan_id)):
+                logger.error("Webhook Stripe: sessão com cupão sandbox não confirmada (%s) — nada foi ativado", session_id)
+                return {"received": True, "ignored": "coupon_not_confirmed"}
+            record["sandbox_coupon"] = True
         async with guard.company_lock(company_id):
-            return await _process_paid_session(session_id, company_id, plan_id, obj, record)
+            return await _process_paid_session(session_id, company_id, plan_id, obj, record, zero_total=coupon_route)
 
     @billing_router.post("/create-portal-session")
     async def create_portal_session(request: Request, user=Depends(get_current_user)):
