@@ -42,6 +42,8 @@ expenses_router = APIRouter(prefix="/api/expenses", tags=["expenses"])
 CATEGORIES = [
     "Combustível",
     "Material",
+    "Material Elétrico",
+    "Material de Obra",
     "Fornecedor",
     "Serviços",
     "Comunicações",
