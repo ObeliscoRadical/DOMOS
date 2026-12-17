@@ -19,6 +19,7 @@ from fastapi import HTTPException
 import ai_limits
 import ai_telemetry
 import demo_core
+import nvidia_demo
 
 HARD_MAX_CALLS_PER_DEMO = 30
 HARD_MAX_COST_EUR_PER_DEMO = 1.00
@@ -44,13 +45,17 @@ def config() -> Optional[Dict[str, Any]]:
     glob = _num("DEMO_AI_GLOBAL_DAILY_CALLS", int, 0, HARD_MAX_GLOBAL_DAILY_CALLS)
     if not auth or calls is None or cost is None or glob is None:
         return None
+    if nvidia_demo.requested() and nvidia_demo.config() is None:
+        return None          # modo NVIDIA pedido mas incompleto ⇒ IA real desligada (NUNCA recai noutro fornecedor)
     return {"max_calls": calls, "max_cost_eur": cost, "global_daily_calls": glob}
 
 
 def status() -> Dict[str, Any]:
     """Estado público (sem segredos): útil para o painel."""
     cfg = config()
+    nv = nvidia_demo.status()
     return {"real_ai_available": cfg is not None, **({"limits": cfg} if cfg else {}),
+            "provider": "nvidia" if nv.get("requested") else "default", **({"nvidia": nv} if nv.get("requested") else {}),
             "hard_ceilings": {"calls_per_demo": HARD_MAX_CALLS_PER_DEMO, "cost_eur_per_demo": HARD_MAX_COST_EUR_PER_DEMO,
                               "global_daily_calls": HARD_MAX_GLOBAL_DAILY_CALLS}}
 
@@ -93,6 +98,13 @@ def _worst_case_eur(module_key: str) -> Optional[float]:
     plan = CALL_PLAN.get(module_key)
     if not plan:
         return None
+    if nvidia_demo.requested():       # modo NVIDIA: pior caso com a tarifa do operador; sem tarifa (créditos) ⇒ 0 € reservados, teto = nº de chamadas
+        ncfg = nvidia_demo.config()
+        if ncfg is None:
+            return None
+        if ncfg["basis"] != "tariff":
+            return 0.0
+        return round(sum(nvidia_demo.cost_eur(WORST_PROMPT_TOKENS[kind], ai_limits.DEMO_MAX_OUTPUT_TOKENS) or 0.0 for _m, kind in plan), 6)
     total = 0.0
     for model, kind in plan:
         c = ai_telemetry.compute_cost(model, WORST_PROMPT_TOKENS[kind], ai_limits.DEMO_MAX_OUTPUT_TOKENS, "estimated")["cost_eur"]
@@ -133,4 +145,5 @@ async def reserve(raw_db, company_id: str, module_key: str) -> None:
         raise HTTPException(status_code=429, detail="Limite diário global de IA das demonstrações atingido.")
     # a partir daqui, qualquer chamada ao fornecedor neste pedido leva teto de saída e de duração
     ai_limits.DEMO_AI_CALL_LIMITS.set({"max_output_tokens": ai_limits.DEMO_MAX_OUTPUT_TOKENS, "timeout_s": ai_limits.DEMO_CALL_TIMEOUT_S, "max_input_chars": ai_limits.DEMO_MAX_INPUT_CHARS,
-                                       "max_calls": len(CALL_PLAN[module_key]), "used": 0})
+                                       "max_calls": len(CALL_PLAN[module_key]), "used": 0, "module": module_key,
+                                       **({"provider": "nvidia"} if nvidia_demo.requested() else {})})

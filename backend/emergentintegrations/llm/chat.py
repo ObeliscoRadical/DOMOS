@@ -14,6 +14,11 @@ try:    # limites só para demonstrações (ver ai_limits.py); sem o módulo nã
 except ImportError:  # pragma: no cover
     DEMO_AI_CALL_LIMITS = None
 
+try:    # modo NVIDIA das demonstrações (ver nvidia_demo.py): só é usado quando demo_ai.reserve marca provider="nvidia"
+    import nvidia_demo
+except ImportError:  # pragma: no cover
+    nvidia_demo = None
+
 
 def _demo_limits(size_chars: int = 0):
     """Limites da demonstração (ou None). Conta a chamada ao fornecedor e recusa as que excedem o plano da autorização
@@ -111,7 +116,27 @@ class LlmChat:
     # SEND MESSAGE
     # ---------------------------------------------------------
 
+    def _nvidia_limits(self):
+        """Limites da demonstração se ESTA chamada deve ir (só) para a NVIDIA; senão None (fluxo normal, inalterado)."""
+        lim = DEMO_AI_CALL_LIMITS.get() if DEMO_AI_CALL_LIMITS is not None else None
+        return lim if (lim is not None and lim.get("provider") == "nvidia") else None
+
+    async def _send_nvidia(self, message: UserMessage, lim):
+        """Modo NVIDIA (só demonstrações): só texto, ficheiros convertidos localmente, sem retorno a OpenAI/Gemini."""
+        if nvidia_demo is None:
+            raise RuntimeError("Modo NVIDIA indisponível.")
+        try:
+            text, _sources = await nvidia_demo.build_user_text(message.text or "", message.file_contents, FileContentWithMimeType)
+            lim = _demo_limits(len(self.system_message or "") + len(text))
+            return await nvidia_demo.complete(self.system_message or "", text, lim, module_hint=lim.get("module", ""))
+        except nvidia_demo.NvidiaError as e:
+            raise RuntimeError(str(e)) from None
+
     async def send_message(self, message: UserMessage):
+        _nv = self._nvidia_limits()
+        if _nv is not None:
+            return await self._send_nvidia(message, _nv)
+
         if self.provider == "openai":
             return await self._send_openai(message)
 
@@ -272,6 +297,14 @@ class LlmChat:
         self,
         message: UserMessage
     ):
+        _nv = self._nvidia_limits()
+        if _nv is not None:      # modo NVIDIA: resposta única (sem streaming) e sem OpenAI/Gemini
+            text = await self._send_nvidia(message, _nv)
+            if text:
+                yield TextDelta(content=text)
+            yield StreamDone()
+            return
+
         if self.provider == "openai":
 
             api_key = self._get_openai_key()
@@ -356,6 +389,9 @@ class LlmChat:
         self,
         message: UserMessage
     ):
+        if self._nvidia_limits() is not None:
+            raise RuntimeError("Resposta multimodal não suportada no modo NVIDIA das demonstrações.")
+
         if self.provider != "gemini":
 
             text = await self.send_message(
