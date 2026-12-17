@@ -336,7 +336,7 @@ export default function MateriaisPage() {
                 <div className="text-zinc-500 text-xs mt-1">PDF, JPG, PNG, WEBP — até 10MB</div>
               </label>
               <div className="text-xs text-zinc-500 space-y-1">
-                <p>• A IA usa <span className="text-yellow-400">Gemini 2.5 Pro</span> para extrair fornecedor, NIF e linhas da fatura.</p>
+                <p>• A IA usa <span className="text-yellow-400">NVIDIA Nemotron</span> para extrair fornecedor, NIF e linhas da fatura.</p>
                 <p>• Items são comparados com a tua base por NIF do fornecedor + nome (com tolerância a variações).</p>
                 <p>• Tu vais rever cada linha antes de aplicar — nada é guardado sem a tua confirmação.</p>
               </div>

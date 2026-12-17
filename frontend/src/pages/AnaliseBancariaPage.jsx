@@ -233,7 +233,7 @@ export default function AnaliseBancariaPage() {
           </p>
           <p className="text-xs text-zinc-500 mt-1">
             {processingId
-              ? 'O PDF está a ser analisado pelo Gemini. Isto pode demorar 2-4 minutos. Pode navegar e voltar — o processamento continua em segundo plano.'
+              ? 'O PDF está a ser analisado por IA (NVIDIA). Isto pode demorar 2-4 minutos. Pode navegar e voltar — o processamento continua em segundo plano.'
               : 'Leitura, categorização, detecção de recorrentes e cálculo de impostos. Pode demorar 30-60 segundos.'}
           </p>
           {processingId && (

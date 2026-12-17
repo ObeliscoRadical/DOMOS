@@ -77,9 +77,9 @@ Responde APENAS com JSON válido."""
 
 
 async def _extract_via_llm(file_path: Path) -> dict:
-    api_key = os.environ.get("EMERGENT_LLM_KEY", "")
+    api_key = os.environ.get("NVIDIA_API_KEY", "")
     if not api_key:
-        return {"error": "EMERGENT_LLM_KEY not set"}
+        return {"error": "NVIDIA_API_KEY not set"}
 
     chat = LlmChat(
         api_key=api_key,

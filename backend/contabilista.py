@@ -65,9 +65,9 @@ def create_contabilista_router(db, get_current_user):
     async def chat(input: ChatRequest, user=Depends(get_current_user)):
         """Chat com contabilista IA (Gemini). Não streaming — resposta única."""
         await require_ai_module(user, "contabilista_ia", db.raw)
-        api_key = os.environ.get("EMERGENT_LLM_KEY", "")
+        api_key = os.environ.get("NVIDIA_API_KEY", "")
         if not api_key:
-            raise HTTPException(status_code=500, detail="EMERGENT_LLM_KEY não configurada")
+            raise HTTPException(status_code=500, detail="NVIDIA_API_KEY não configurada")
 
         try:
             company_name = user.get("company_name") or "Empresa"

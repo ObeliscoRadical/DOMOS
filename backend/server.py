@@ -2945,7 +2945,7 @@ async def save_custom_item(input: SaveCustomItemInput, user=Depends(get_current_
 @api_router.post("/price-lookup")
 async def price_lookup(input: PriceLookupRequest, user=Depends(get_current_user)):
     await require_ai_module(user, "orcamentos_ia")
-    llm_key = os.environ.get("EMERGENT_LLM_KEY")
+    llm_key = os.environ.get("NVIDIA_API_KEY")
     if not llm_key:
         raise HTTPException(status_code=500, detail="Chave LLM nao configurada")
 

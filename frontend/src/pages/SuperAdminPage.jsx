@@ -490,7 +490,7 @@ export default function SuperAdminPage() {
             <Card className="bg-zinc-900/70 border-zinc-800 rounded-3xl p-5">
               <p className="text-[11px] uppercase tracking-wider font-mono text-zinc-400">Volume de Processamento</p>
               <h3 className="text-2xl font-black text-white mt-1">{formatNumber(aiCosts?.summary?.total_tokens || 0)} Tokens</h3>
-              <p className="text-xs text-zinc-500 mt-1">{formatNumber(aiCosts?.summary?.total_calls || 0)} chamadas ao Google Gemini</p>
+              <p className="text-xs text-zinc-500 mt-1">{formatNumber(aiCosts?.summary?.total_calls || 0)} chamadas de IA</p>
             </Card>
 
             <Card className="bg-zinc-900/70 border-zinc-800 rounded-3xl p-5">

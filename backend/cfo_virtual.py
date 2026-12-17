@@ -451,9 +451,9 @@ def _fallback_analysis(context: dict) -> dict:
 async def _run_llm_json(system_prompt: str, user_prompt: str) -> dict:
     from emergentintegrations.llm.chat import LlmChat, UserMessage, TextDelta, StreamDone
 
-    api_key = os.environ.get("EMERGENT_LLM_KEY", "")
+    api_key = os.environ.get("NVIDIA_API_KEY", "")
     if not api_key:
-        raise HTTPException(status_code=500, detail="EMERGENT_LLM_KEY não configurada para o CFO Virtual.")
+        raise HTTPException(status_code=500, detail="NVIDIA_API_KEY não configurada para o CFO Virtual.")
 
     chat = LlmChat(
         api_key=api_key,

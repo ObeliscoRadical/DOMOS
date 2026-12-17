@@ -17,7 +17,7 @@ Crie 3 serviços no mesmo projeto:
 - `FRONTEND_URL` = URL pública do frontend Railway, sem barra final
 - `CORS_ORIGINS` = a mesma URL pública do frontend
 
-Variáveis opcionais dependem das funções que utilizar: `EMERGENT_LLM_KEY`, `PONTO_BOT_TOKEN`, `MANAGER_BOT_TOKEN` e demais integrações já existentes no clone.
+Variáveis opcionais dependem das funções que utilizar: `NVIDIA_API_KEY`, `PONTO_BOT_TOKEN`, `MANAGER_BOT_TOKEN` e demais integrações já existentes no clone.
 
 ## Frontend — variável de build
 - `REACT_APP_BACKEND_URL` = URL pública do backend Railway, sem `/api` no fim

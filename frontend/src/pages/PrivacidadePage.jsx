@@ -76,7 +76,7 @@ export default function PrivacidadePage() {
               <CheckCircle2 size={20} className="text-yellow-400" /> 3. Inteligência Artificial e Sigilo de Documentos
             </h2>
             <p>
-              O DOMOS integra capacidades avançadas de Inteligência Artificial (Google Gemini) para a extração automática de dados de faturas, recibos e orçamentos.
+              O DOMOS integra capacidades avançadas de Inteligência Artificial (modelos NVIDIA Nemotron) para a extração automática de dados de faturas, recibos e orçamentos.
             </p>
             <p className="bg-zinc-950 p-4 rounded-2xl border border-zinc-800 text-xs text-zinc-400">
               <strong>Garantia de Confidencialidade:</strong> Os documentos e dados fiscais enviados para reconhecimento óptico e análise financeira via IA são processados sob ligações encriptadas e <strong>nunca são partilhados nem utilizados para treino de modelos públicos</strong> de inteligência artificial.

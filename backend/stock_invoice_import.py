@@ -53,9 +53,9 @@ def _similarity(a: str, b: str) -> float:
 
 async def _ocr_invoice_lines(file_path: Path, mime_type: str) -> dict:
     """Usa Gemini para extrair fornecedor e linhas da fatura."""
-    api_key = os.environ.get("EMERGENT_LLM_KEY", "")
+    api_key = os.environ.get("NVIDIA_API_KEY", "")
     if not api_key:
-        return {"error": "EMERGENT_LLM_KEY not set"}
+        return {"error": "NVIDIA_API_KEY not set"}
 
     system = (
         "És um assistente especializado em extrair dados de faturas de materiais (eletricidade, "

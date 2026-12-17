@@ -33,7 +33,7 @@ dados reais. Configuração exata: [`render.yaml`](render.yaml) (Blueprint com 2
 1. Entrar com `BOOTSTRAP_ADMIN_EMAIL` → vai para `/superadmin`.
 2. Registar uma conta fictícia → fica em `/planos`; o Dashboard carrega (sem ecrã em branco).
 3. Super Admin → Empresas → «Ativar plano»: Start (IA com cadeado), Pro (4 módulos), Complete (8). Expiração: `days: 1`.
-4. Sem `EMERGENT_LLM_KEY` a IA não corre nem gasta nada.
+4. Sem `NVIDIA_API_KEY` a IA não corre nem gasta nada.
 
 ## Segurança do arranque
 - Não existe palavra-passe nem e-mail de admin por omissão. Sem `BOOTSTRAP_ADMIN=true` nenhum admin é criado.

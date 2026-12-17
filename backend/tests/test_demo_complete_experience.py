@@ -140,21 +140,24 @@ def test_compat_layer_applies_ceilings_only_when_the_demo_limits_are_set(monkeyp
     from emergentintegrations.llm import chat as llm_chat
     captured = {}
 
-    class FakeModels:
-        def generate_content(self, model, contents, config):
-            captured["max_output_tokens"] = getattr(config, "max_output_tokens", None)
-            class R: text = "ok"
+    class FakeCompletions:
+        async def create(self, **kwargs):
+            captured["max_tokens"] = kwargs["max_tokens"]
+            class M: content = "ok"
+            class C: message = M()
+            class R: choices = [C()]
             return R()
 
     class FakeClient:
-        def __init__(self, api_key=None, http_options=None):
-            captured["timeout_ms"] = getattr(http_options, "timeout", None)
-            self.models = FakeModels()
-    monkeypatch.setattr(llm_chat.genai, "Client", FakeClient)
-
+        def __init__(self, api_key=None, base_url=None, timeout=None, **kw):
+            captured["timeout"] = timeout
+            class Chat: completions = FakeCompletions()
+            self.chat = Chat()
+    monkeypatch.setattr(llm_chat, "AsyncOpenAI", FakeClient)
+    monkeypatch.setenv("NVIDIA_API_KEY", "k")
     async def run():
-        chat = llm_chat.LlmChat(api_key="k", system_message="s").with_model("gemini", "gemini-3.1-pro-preview")
-        return await chat._send_gemini(llm_chat.UserMessage(text="olá"))   # camada real (o fornecedor é substituído por um falso acima)
+        chat = llm_chat.LlmChat(api_key="k", system_message="s")
+        return (await chat._request(llm_chat.UserMessage(text="olá"))).choices[0].message.content   # camada real (o fornecedor é substituído por um falso acima)
 
     def go():
         loop = asyncio.new_event_loop()
@@ -162,10 +165,10 @@ def test_compat_layer_applies_ceilings_only_when_the_demo_limits_are_set(monkeyp
             return loop.run_until_complete(run())
         finally:
             loop.close()
-    captured.clear(); assert go() == "ok" and captured == {"max_output_tokens": None, "timeout_ms": None}        # fora de demos: igual a antes
+    captured.clear(); assert go() == "ok" and captured == {"max_tokens": llm_chat.MAX_OUTPUT_TOKENS, "timeout": None}        # fora de demos: sem teto da demo
     tok = ai_limits.DEMO_AI_CALL_LIMITS.set({"max_output_tokens": 4096, "timeout_s": 60, "max_calls": 1, "used": 0})
     try:
-        captured.clear(); assert go() == "ok" and captured == {"max_output_tokens": 4096, "timeout_ms": 60000}
+        captured.clear(); assert go() == "ok" and captured == {"max_tokens": 4096, "timeout": 60}
     finally:
         ai_limits.DEMO_AI_CALL_LIMITS.reset(tok)
 
@@ -219,22 +222,28 @@ def test_provider_call_count_per_authorization_is_capped(monkeypatch):
     import asyncio
     from emergentintegrations.llm import chat as llm_chat
 
-    class FakeModels:
-        def generate_content(self, model, contents, config):
-            class R: text = "ok"
+    captured = {}
+    class FakeCompletions:
+        async def create(self, **kwargs):
+            captured["max_tokens"] = kwargs["max_tokens"]
+            class M: content = "ok"
+            class C: message = M()
+            class R: choices = [C()]
             return R()
 
     class FakeClient:
-        def __init__(self, api_key=None, http_options=None):
-            self.models = FakeModels()
-    monkeypatch.setattr(llm_chat.genai, "Client", FakeClient)
-
+        def __init__(self, api_key=None, base_url=None, timeout=None, **kw):
+            captured["timeout"] = timeout
+            class Chat: completions = FakeCompletions()
+            self.chat = Chat()
+    monkeypatch.setattr(llm_chat, "AsyncOpenAI", FakeClient)
+    monkeypatch.setenv("NVIDIA_API_KEY", "k")
     async def run(n):
         out = []
         for _ in range(n):
-            chat = llm_chat.LlmChat(api_key="k").with_model("gemini", "gemini-3.1-pro-preview")
+            chat = llm_chat.LlmChat(api_key="k")
             try:
-                out.append(await chat._send_gemini(llm_chat.UserMessage(text="x")))
+                out.append((await chat._request(llm_chat.UserMessage(text="x"))).choices[0].message.content)
             except RuntimeError as e:
                 out.append(str(e))
         return out
@@ -256,14 +265,15 @@ def test_call_plan_covers_every_module_and_flags_unbounded_ones():
     assert costs["analise_bancaria_ia"] > costs["importacao_propostas_ia"]                 # inclui os lotes de categorização
 
 
-def test_oversized_text_context_is_refused_before_reaching_the_provider():
+def test_oversized_text_context_is_refused_before_reaching_the_provider(monkeypatch):
     import asyncio
     from emergentintegrations.llm import chat as llm_chat
+    monkeypatch.setenv("NVIDIA_API_KEY", "k")
     tok = ai_limits.DEMO_AI_CALL_LIMITS.set({"max_output_tokens": 4096, "timeout_s": 60, "max_input_chars": 300000, "max_calls": 3, "used": 0})
     loop = asyncio.new_event_loop()
     try:
         chat = llm_chat.LlmChat(api_key="k", system_message="s").with_model("openai", "gpt-5.4")
         with pytest.raises(RuntimeError, match="demasiado grande"):
-            loop.run_until_complete(chat._send_openai(llm_chat.UserMessage(text="x" * 300_001)))
+            loop.run_until_complete(chat._request(llm_chat.UserMessage(text="x" * 300_001)))
     finally:
         ai_limits.DEMO_AI_CALL_LIMITS.reset(tok); loop.close()

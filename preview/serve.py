@@ -36,7 +36,7 @@ if STRIPE_MODE == "sandbox":
     _SB = {"STRIPE_SECRET_KEY": _sk, "STRIPE_WEBHOOK_SECRET": _wh}
 
 for k in list(os.environ):          # nunca herdar segredos reais do ambiente
-    if k.startswith(("STRIPE_", "VAPID_", "TELEGRAM_", "GOOGLE_")) or k in ("MANAGER_BOT_TOKEN", "PONTO_BOT_TOKEN", "EMERGENT_EMAIL_KEY", "EMERGENT_LLM_KEY", "MONGO_URL", "ADMIN_EMAIL", "ADMIN_PASSWORD"):
+    if k.startswith(("STRIPE_", "VAPID_", "TELEGRAM_", "GOOGLE_")) or k in ("MANAGER_BOT_TOKEN", "PONTO_BOT_TOKEN", "EMERGENT_EMAIL_KEY", "NVIDIA_API_KEY", "MONGO_URL", "ADMIN_EMAIL", "ADMIN_PASSWORD"):
         os.environ.pop(k)
 os.environ.update({
     "MONGO_URL": "mongodb://localhost:27017", "DB_NAME": "domus_preview_local",
@@ -47,7 +47,7 @@ os.environ.update({
     # Configuração de TESTE explícita da prévia (em produção nada disto vem por omissão):
     "STRIPE_MODE": "test", "CHECKOUT_ENABLED": "true",
     "STRIPE_PUBLISHABLE_KEY": "pk_test_preview_fake",
-    "FRONTEND_URL": ORIGIN, "CORS_ORIGINS": ORIGIN, "EMERGENT_LLM_KEY": "preview-fake-key",
+    "FRONTEND_URL": ORIGIN, "CORS_ORIGINS": ORIGIN, "NVIDIA_API_KEY": "preview-fake-key",
     # canais de saída FALSOS: ativam o código de envio, mas tudo é capturado localmente (ver OUTBOX)
     "MANAGER_BOT_TOKEN": "preview-fake-bot", "PONTO_BOT_TOKEN": "preview-fake-bot",
     "TELEGRAM_ADMIN_CHAT_ID": "0", "EMERGENT_EMAIL_KEY": "preview-fake-email-key",

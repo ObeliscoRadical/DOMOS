@@ -79,9 +79,9 @@ async def _parse_pdf(content: bytes, filename: str) -> list:
     """Parse PDF bank statement using AI (Gemini) to extract transactions."""
     from emergentintegrations.llm.chat import LlmChat, UserMessage, FileContentWithMimeType
 
-    api_key = os.environ.get("EMERGENT_LLM_KEY", "")
+    api_key = os.environ.get("NVIDIA_API_KEY", "")
     if not api_key:
-        raise ValueError("EMERGENT_LLM_KEY não configurada para leitura de PDF.")
+        raise ValueError("NVIDIA_API_KEY não configurada para leitura de PDF.")
 
     # Save temp file for Gemini
     tmp_path = UPLOADS_DIR / f"_tmp_{uuid.uuid4().hex}.pdf"
@@ -341,7 +341,7 @@ async def _ai_categorize_batch(transactions: list, company_name: str = "Empresa"
     """Use AI to categorize transactions in batch."""
     try:
         from emergentintegrations.llm.chat import LlmChat, UserMessage
-        EKEY = os.environ.get("EMERGENT_LLM_KEY")
+        EKEY = os.environ.get("NVIDIA_API_KEY")
         if not EKEY:
             return transactions
 

@@ -27,9 +27,9 @@ invoices_router = APIRouter(prefix="/api/invoices", tags=["invoices"])
 
 async def extract_invoice_data(file_path: Path, mime_type: str) -> dict:
     """Use Gemini 2.5 Pro to extract structured data from a PT invoice (emitida)."""
-    api_key = os.environ.get("EMERGENT_LLM_KEY", "")
+    api_key = os.environ.get("NVIDIA_API_KEY", "")
     if not api_key:
-        return {"error": "EMERGENT_LLM_KEY not set"}
+        return {"error": "NVIDIA_API_KEY not set"}
 
     system = (
         "És um assistente especializado em extrair dados de faturas portuguesas emitidas a clientes. "

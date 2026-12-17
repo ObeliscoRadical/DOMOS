@@ -26,7 +26,7 @@ os.environ["BOOTSTRAP_ADMIN_EMAIL"] = "owner@example.test"
 os.environ["BOOTSTRAP_ADMIN_PASSWORD"] = "owner-pass-12345"
 for _k in ("ADMIN_EMAIL", "ADMIN_PASSWORD", "SUPERADMIN_EMAILS"):
     os.environ.pop(_k, None)
-os.environ["EMERGENT_LLM_KEY"] = "fake-key-never-used"
+os.environ["NVIDIA_API_KEY"] = "fake-key-never-used"
 os.environ.pop("STRIPE_SECRET_KEY", None)
 
 import motor.motor_asyncio as _motor  # noqa: E402

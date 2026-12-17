@@ -475,7 +475,7 @@ function ChatContabilistaInner() {
         <CardHeader className="pb-2 border-b border-zinc-800">
           <CardTitle className="text-base text-white flex items-center gap-2">
             <BrainCircuit className="h-5 w-5 text-yellow-400" /> Chat com o Contabilista IA
-            <Badge variant="outline" className="ml-auto border-yellow-500/40 text-yellow-400 text-[10px]">Gemini 3.1</Badge>
+            <Badge variant="outline" className="ml-auto border-yellow-500/40 text-yellow-400 text-[10px]">NVIDIA Nemotron</Badge>
           </CardTitle>
         </CardHeader>
         <CardContent className="flex-1 overflow-y-auto py-4 space-y-3" data-testid="chat-messages">
