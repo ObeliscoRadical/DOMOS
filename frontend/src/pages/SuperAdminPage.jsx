@@ -39,6 +39,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import OpsOverviewPanel from '../components/superadmin/OpsOverviewPanel';
 import DemosPanel from '../components/superadmin/DemosPanel';
+import QaZeroPanel from '../components/superadmin/QaZeroPanel';
 
 const formatEuro = (v) => new Intl.NumberFormat('pt-PT', { style: 'currency', currency: 'EUR' }).format(v || 0);
 const formatNumber = (v) => new Intl.NumberFormat('pt-PT').format(v || 0);
@@ -316,6 +317,9 @@ export default function SuperAdminPage() {
           <TabsTrigger value="demos" data-testid="tab-demos" className="rounded-full px-6 py-2 text-xs font-semibold">
             <Zap size={14} className="mr-2 text-amber-400" /> Demonstrações
           </TabsTrigger>
+          <TabsTrigger value="qazero" data-testid="tab-qazero" className="rounded-full px-6 py-2 text-xs font-semibold">
+            Checkout QA 0 €
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="ops" className="space-y-4">
@@ -324,6 +328,10 @@ export default function SuperAdminPage() {
 
         <TabsContent value="demos" className="space-y-4">
           <DemosPanel />
+        </TabsContent>
+
+        <TabsContent value="qazero" className="space-y-4">
+          <QaZeroPanel />
         </TabsContent>
 
         {/* Tab 1: Gestão de Empresas */}

@@ -56,6 +56,9 @@ os.environ.update({
     "DEMO_AI_ENABLED": "true", "DEMO_AI_COST_AUTHORIZATION": "previa-local-fornecedor-falso",
     "DEMO_AI_MAX_CALLS_PER_DEMO": "30", "DEMO_AI_MAX_COST_EUR_PER_DEMO": "1.00", "DEMO_AI_GLOBAL_DAILY_CALLS": "200",
 })
+QA_ZERO = os.environ.get("PREVIEW_QA_ZERO") == "1"       # opt-in: percurso QA de 0 € com Stripe SIMULADO (nunca live)
+if QA_ZERO:
+    os.environ.update({"QA_ZERO_CHECKOUT_ENABLED": "true", "CHECKOUT_ENABLED": "false"})   # vendas públicas FECHADAS
 os.environ.update(_SB)              # sandbox: só as duas variáveis do Stripe de TESTE, validadas acima
 _CLI_ADAPTER = None
 if STRIPE_MODE == "cli":            # QA local via Stripe CLI (sessão OAuth já existente): nada de chaves aqui
@@ -213,6 +216,44 @@ elif not SANDBOX:   # em sandbox o SDK real fala com o Stripe de TESTE
     stripe.checkout.Session.expire = staticmethod(_fake_expire)
     stripe.checkout.Session.list = staticmethod(_fake_list)
 
+FAKE_COUPONS = {}
+if QA_ZERO and not SANDBOX:      # Stripe SIMULADO com cupão 100 %: totais, desconto e cupão no formato do SDK (source.coupon)
+    _plain_create, _plain_retrieve = stripe.checkout.Session.create, stripe.checkout.Session.retrieve
+
+    def _qa_create(**kw):
+        s = _plain_create(**kw)
+        if kw.get("discounts"):
+            s.update({"expires_at": kw.get("expires_at"), "currency": "eur", "amount_subtotal": 1590, "amount_total": 0,
+                      "total_details": {"amount_discount": 1590}, "discounts": [{"coupon": kw["discounts"][0]["coupon"], "promotion_code": None}]})
+        return s
+
+    def _qa_retrieve(sid, **kw):
+        if not kw.get("expand"):
+            return _plain_retrieve(sid, **kw)
+        kws = FAKE_SESSIONS[sid]
+        cid = kws["discounts"][0]["coupon"]
+        return stripe.checkout.Session.construct_from({
+            "id": sid, "object": "checkout.session", "livemode": False, "status": FAKE_STATUS[sid], "payment_status": "no_payment_required",
+            "currency": "eur", "amount_subtotal": 1590, "amount_total": 0, "metadata": kws["metadata"], "expires_at": kws.get("expires_at"),
+            "discounts": [{"coupon": cid, "promotion_code": None}],
+            "total_details": {"amount_discount": 1590, "breakdown": {"discounts": [{"amount": 1590, "discount": {
+                "id": "di_preview", "object": "discount", "source": {"type": "coupon", "coupon": cid}, "start": 1}}]}}}, "sk_test_preview")
+
+    def _coupon_retrieve(cid, **kw):
+        if cid not in FAKE_COUPONS:
+            raise stripe.InvalidRequestError("não existe", param=None, code="resource_missing")
+        return stripe.Coupon.construct_from(FAKE_COUPONS[cid], "sk_test_preview")
+
+    def _coupon_create(**kw):
+        FAKE_COUPONS[kw["id"]] = {"id": kw["id"], "object": "coupon", "percent_off": 100.0, "duration": kw["duration"],
+                                  "max_redemptions": kw["max_redemptions"], "times_redeemed": 0, "livemode": False}
+        return stripe.Coupon.construct_from(FAKE_COUPONS[kw["id"]], "sk_test_preview")
+
+    stripe.checkout.Session.create = staticmethod(_qa_create)
+    stripe.checkout.Session.retrieve = staticmethod(_qa_retrieve)
+    stripe.Coupon.retrieve = staticmethod(_coupon_retrieve)
+    stripe.Coupon.create = staticmethod(_coupon_create)
+
 from fastapi import Request  # noqa: E402
 from fastapi.responses import HTMLResponse, JSONResponse  # noqa: E402
 app = server.app
@@ -243,6 +284,18 @@ async def fake_checkout(sid: str):
         return HTMLResponse(f"<body data-testid='fake-closed'>Esta sessão de pagamento já não está aberta ({FAKE_STATUS.get(sid)}).</body>", status_code=410)
     it = kw["line_items"][0]["price_data"]
     amount = f"{it['unit_amount'] / 100:.2f}".replace(".", ",")
+    if kw.get("discounts"):    # checkout de 0 €: cupão 100 %, sem cartão
+        return f"""<!DOCTYPE html><html lang="pt"><meta charset="utf-8"><title>Checkout de TESTE (0 €)</title>
+<body style="font-family:system-ui;max-width:460px;margin:60px auto;padding:24px;border:2px dashed #c90">
+<h2>Checkout simulado (TESTE · cupão 100 %)</h2><p>Nenhuma cobrança real. Sem cartão.</p>
+<p data-testid="fake-product"><b>{it['product_data']['name']}</b></p>
+<p data-testid="fake-subtotal">Subtotal {amount} EUR · cupão 100 %</p>
+<p data-testid="fake-amount" style="font-size:28px">0,00 EUR</p>
+<button id="pay" data-testid="fake-pay" style="font-size:18px;padding:12px 24px">Concluir (0 €)</button>
+<script>document.getElementById('pay').onclick=async()=>{{
+ const r=await fetch('/__preview__/checkout/{sid}/pay',{{method:'POST'}});const j=await r.json();
+ if(!r.ok){{document.body.insertAdjacentHTML('beforeend','<p data-testid="fake-error">'+(j.detail||'erro')+'</p>');return;}}
+ location.href=j.redirect;}}</script></body></html>"""
     return f"""<!DOCTYPE html><html lang="pt"><meta charset="utf-8"><title>Checkout de TESTE</title>
 <body style="font-family:system-ui;max-width:460px;margin:60px auto;padding:24px;border:2px dashed #c90">
 <h2>Checkout simulado (TESTE)</h2><p>Nenhuma cobrança real. Dados fictícios.</p>
@@ -268,6 +321,9 @@ async def fake_pay(sid: str, force: int = 0):
     ev = {"id": "evt_" + sid, "object": "event", "type": "checkout.session.completed", "livemode": False,
           "data": {"object": {"id": sid, "object": "checkout.session", "payment_status": "paid", "livemode": False,
                               "amount_total": amount, "currency": "eur", "metadata": kw["metadata"]}}}
+    if kw.get("discounts"):    # sessão de 0 €: o Stripe envia no_payment_required, subtotal 1590 e total 0
+        ev["data"]["object"].update({"payment_status": "no_payment_required", "amount_subtotal": 1590, "amount_total": 0,
+                                     "client_reference_id": kw.get("client_reference_id")})
     payload = json.dumps(ev).encode()
     t = int(time.time())
     sig = hmac.new(WHSEC.encode(), f"{t}.".encode() + payload, hashlib.sha256).hexdigest()

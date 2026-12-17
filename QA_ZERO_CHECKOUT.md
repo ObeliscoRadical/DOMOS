@@ -23,10 +23,30 @@ cobrança e sem abrir as vendas públicas. Código em `backend/qa_zero_checkout.
   Falha a verificar no Stripe → 503 (o Stripe reenvia). Ativação idempotente (`stripe_payments` único por sessão + claim de Start).
 - Fora deste percurso um total 0 **continua a não ativar nada** (`not_paid` / `amount_mismatch`). Sem bypass para contas pagas ou demo.
 
+## Revogação e expiração (efetivas durante a criação e a conclusão)
+- Todas as transições são condicionais (`find_one_and_update`/`update_one` com filtro de estado e validade): `issued → claimed → session_created → redeeming → redeemed`.
+  `revoked` só se aplica a `issued/claimed/session_created`; nenhuma gravação posterior sobrescreve `revoked`.
+- **Criação:** a sessão Stripe leva `expires_at = min(validade do token − 1 min, agora + 2 h)` (o token precisa de ≥ 35 min; o Stripe exige ≥ 30 min)
+  e a resposta do Stripe é validada **antes** de entregar o URL: EUR, subtotal 1590, **total 0**, desconto 1590 do nosso cupão e `expires_at` ≤ validade do token.
+  Se falhar, a sessão é expirada, a reserva libertada e nenhum link é entregue. Se o token for revogado/expirar durante a criação, a gravação condicional falha,
+  a sessão é expirada e nada é entregue.
+- **Revogação:** expira a sessão no Stripe e liberta a reserva; um pagamento tardio acaba em `needs_review` (`token_revoked`).
+- **Webhook:** a validade é confirmada no momento do evento autenticado (relógio do servidor e `event.created`) e a passagem a `redeeming` é condicional
+  (estado vivo + não expirado); a revogação/expiração que chegue a meio vence. Depois de `redeeming` já não se revoga.
+- **Falhas transitórias:** só `DuplicateKeyError` conta como duplicado. Qualquer outro erro (DB, rede) → 503 e o Stripe reenvia; o registo `processing` fica
+  `interrupted` e o reenvio **retoma-o** (também se ficar `processing` > 120 s). A ativação e a conclusão são idempotentes (uma só `plan_activations`).
+
+## Formato Stripe verificado (SDK `stripe` 17.1.0, API 2026-11-18.endive)
+- Os objetos do SDK **não são dict** (sem `.get`): a validação converte para dict (`to_dict()`); há teste de regressão.
+- `session.total_details.breakdown.discounts[].discount` é o objeto Discount: formato atual `discount.source = {type: "coupon", coupon: <id|objeto>}`;
+  formato legado `discount.coupon` (eventos de endpoints com versão antiga). Ambos são aceites; `session.discounts[]` (`coupon`/`promotion_code`) tem de ser só o nosso cupão.
+- As fixtures dos testes são construídas com `construct_from` segundo os tipos gerados do SDK (a mesma especificação OpenAPI). **Não** foram descarregadas as
+  fixtures do `stripe-mock`/`stripe/openapi` (sem acesso a esse repositório nesta sessão): confirmar contra o Stripe real na primeira execução.
+
 ## Como usar (Diego)
 1. Configurar (Render): `QA_ZERO_CHECKOUT_ENABLED=true` (o resto da configuração live já existe; `CHECKOUT_ENABLED` pode ficar `false`).
    O endpoint de webhook já subscreve `checkout.session.completed` (o evento de total 0 é o mesmo).
-2. Como Super Admin: `POST /api/superadmin/qa-zero/tokens` `{"ttl_hours": 2}` → guardar o `token`.
+2. Como Super Admin: **Painel Super Admin → separador «Checkout QA 0 €» → «Emitir token»** (a UI mostra o token uma vez, com «Copiar»; também revoga). Não é preciso extrair palavra-passe nem token de sessão. *(Equivalente por API: `POST /api/superadmin/qa-zero/tokens`.)*
    *(Alternativa sem rota: `QA_ZERO_TOKEN_SHA256=<sha256 hex>` + `QA_ZERO_NOT_BEFORE` + `QA_ZERO_EXPIRES_AT` em ISO-8601 com fuso.)*
 3. **Depois** de emitido o token, registar uma conta nova e fazer login.
 4. Abrir `/qa-start`, colar o token, «Reivindicar», «Abrir checkout de 0 €» e concluir no Stripe.
