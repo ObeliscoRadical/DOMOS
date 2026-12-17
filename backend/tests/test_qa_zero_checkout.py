@@ -197,6 +197,27 @@ def test_happy_path_live_zero_start_activates_only_after_signed_verified_webhook
     assert LLMSpy.calls == 0
 
 
+@pytest.mark.parametrize("retrieved", [
+    {},
+    {"payment_status": "unpaid"},
+    {"status": "open"},
+    {"mode": "subscription"},
+    {"amount_total": 1},
+])
+def test_completed_paid_label_requires_proven_free_payment_session(client, owner, qa_on, retrieved):
+    _, c, sid = new_flow(client, owner, "actual-paid-label")
+    complete = {"payment_status": "paid", "mode": "payment", "status": "complete"}
+    RET["session"] = {**complete, **retrieved}
+    r = post_hook(client, qa_event(sid, c["company_id"], **complete))
+    if retrieved:
+        assert r.json().get("reason") == "stripe_verification_failed", r.text
+        assert not entitlements(client, c)["activated"]
+    else:
+        assert r.json().get("activated") == "start", r.text
+        assert entitlements(client, c)["activated"]
+        assert _db(lambda d: d.stripe_payments.find_one({"session_id": sid}))["amount_total"] == 0
+
+
 def test_checkout_is_resumed_not_duplicated(client, owner, qa_on):
     token, c, sid = new_flow(client, owner, "resume")
     r = start_checkout(client, c)
@@ -312,7 +333,8 @@ def test_wrong_origin_is_refused_and_does_not_consume_token(client, owner, qa_on
     ({"amount_total": 1590}, "amount_or_status_mismatch"),
     ({"amount_subtotal": 1000}, "amount_or_status_mismatch"),
     ({"currency": "usd"}, "amount_or_status_mismatch"),
-    ({"payment_status": "paid"}, "amount_or_status_mismatch"),
+    ({"payment_status": "paid", "mode": "payment", "status": "open"}, "amount_or_status_mismatch"),
+    ({"payment_status": "paid", "mode": "subscription", "status": "complete"}, "amount_or_status_mismatch"),
     ({"payment_status": "unpaid"}, "amount_or_status_mismatch"),
     ({"client_reference_id": "outra"}, "client_reference_mismatch"),
 ])
@@ -330,7 +352,8 @@ def test_webhook_rejects_inconsistent_session_and_activates_nothing(client, owne
     ({"coupon": {"max_redemptions": 5}}, "stripe_verification_failed"),
     ({"coupon": {"duration": "forever"}}, "stripe_verification_failed"),
     ({"session": {"amount_total": 100}}, "stripe_verification_failed"),
-    ({"session": {"payment_status": "paid"}}, "stripe_verification_failed"),
+    ({"session": {"payment_status": "paid", "mode": "payment", "status": "open"}}, "stripe_verification_failed"),
+    ({"session": {"payment_status": "unpaid", "mode": "payment", "status": "complete"}}, "stripe_verification_failed"),
 ])
 def test_webhook_requires_stripe_to_confirm_discount_and_coupon(client, owner, qa_on, ret, reason):
     token, c, sid = new_flow(client, owner, "ver")

@@ -14,7 +14,7 @@ Fluxo (tudo no servidor):
  3. ``POST /api/billing/qa-zero/checkout`` (só a empresa amarrada) cria no servidor o cupão Stripe 100 % / 1 uso / ``once`` e uma
     sessão ``payment`` de 15,90 € com esse cupão, sem e-mail pré-preenchido (o Stripe pede-o na página).
  4. O webhook (já com assinatura + livemode validados) só ativa o Start se tudo coincidir: sessão/tentativa/reserva/cupão/tenant
-    gravados, EUR, subtotal 1590, total 0, ``payment_status == no_payment_required`` e desconto verificado no Stripe.
+    gravados, EUR, subtotal 1590, total 0, estado gratuito confirmado e desconto verificado no Stripe.
 Desligado por omissão: ``QA_ZERO_CHECKOUT_ENABLED`` + configuração Stripe válida (``STRIPE_MODE`` explícito) são necessários.
 """
 from datetime import datetime, timezone, timedelta
@@ -149,6 +149,15 @@ def discount_coupon_id(disc):
         return _cid(disc["coupon"])
     except Exception:
         return None
+
+
+def _completed_zero_status(session: dict) -> bool:
+    # Stripe's signed event and retrieved object may report "paid" for a
+    # free Checkout; only accept that label on a complete payment session.
+    status = session.get("payment_status")
+    return status == "no_payment_required" or (
+        status == "paid" and session.get("mode") == "payment" and session.get("status") == "complete"
+    )
 
 
 def session_zero_ok(sess, coupon_id: str, need_breakdown: bool) -> bool:
@@ -641,7 +650,7 @@ def create_qa_zero_routers(db, get_current_user, stripe):
         if obj.get("client_reference_id") != cid:
             return await review("client_reference_mismatch")
         if (obj.get("currency") or "").lower() != "eur" or obj.get("amount_subtotal") != START_CENTS or obj.get("amount_total") != 0 \
-                or obj.get("payment_status") != "no_payment_required":
+                or not _completed_zero_status(obj):
             return await review("amount_or_status_mismatch")
         # prova no Stripe (fonte autoritativa): sessão, desconto aplicado e cupão 100 % / 1 uso
         try:
@@ -654,7 +663,7 @@ def create_qa_zero_routers(db, get_current_user, stripe):
             raise HTTPException(status_code=503, detail="Verificação no Stripe indisponível; será reenviado.")
         s2, cp = _plain(s2), _plain(cp)
         try:
-            s_ok = (livemode_ok(s2) and s2.get("payment_status") == "no_payment_required"
+            s_ok = (livemode_ok(s2) and _completed_zero_status(s2)
                     and (s2.get("metadata") or {}).get("qa_zero") == "true"
                     and session_zero_ok(s2, tok["coupon_id"], need_breakdown=True))
             outlives = int(s2.get("expires_at")) > int(token_exp.timestamp())       # sessão que sobrevive ao token: nunca
